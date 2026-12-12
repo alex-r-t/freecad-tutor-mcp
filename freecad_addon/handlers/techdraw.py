@@ -134,6 +134,42 @@ def add_techdraw_section(
     }
 
 
+def _ensure_page_scene_ready(gui: Any, page: Any) -> tuple[Any, Any]:
+    """Ensure a TechDraw page's Qt graphics scene and template are initialized before export.
+
+    In FreeCAD 26.3+, PagePrinter::preRenderSetUp() calls ``getQTemplate()->updateView(true)``
+    unconditionally, which causes an Access Violation if the page MDI view was never opened.
+    Returns ``(mdi_area, previous_subwindow)`` so callers can restore active focus afterward.
+    """
+    mdi_area = None
+    prev_sub = None
+    try:
+        mw = gui.getMainWindow() if hasattr(gui, "getMainWindow") else None
+        if mw is not None:
+            for mod_name in ("PySide", "PySide6", "PySide2"):
+                try:
+                    qt_widgets = __import__(mod_name, fromlist=["QtWidgets"]).QtWidgets
+                    mdi_area = mw.findChild(qt_widgets.QMdiArea)
+                    break
+                except (ImportError, AttributeError):
+                    continue
+            if mdi_area is not None and hasattr(mdi_area, "activeSubWindow"):
+                prev_sub = mdi_area.activeSubWindow()
+    except Exception:
+        mdi_area = None
+        prev_sub = None
+
+    vo = getattr(page, "ViewObject", None)
+    if vo is not None and hasattr(vo, "show"):
+        vo.show()
+    if hasattr(gui, "updateGui"):
+        try:
+            gui.updateGui()
+        except Exception:
+            pass
+    return mdi_area, prev_sub
+
+
 def export_techdraw_page(
     page_name: str,
     path: str,
@@ -141,11 +177,15 @@ def export_techdraw_page(
     doc_name: str = "",
 ) -> dict[str, Any]:
     """Export a TechDraw::DrawPage sheet to PDF or SVG via TechDrawGui."""
-    require_gui()
+    gui = require_gui()
     import TechDrawGui
 
     doc = resolve_doc(doc_name)
     page = resolve_obj(doc, page_name, label="TechDraw page")
+    if hasattr(page, "Template") and getattr(page, "Template", None) is None:
+        raise ValueError(
+            f"TechDraw page '{page.Name}' has no Template attached. Assign a template before exporting."
+        )
 
     abs_path = os.path.abspath(os.path.expanduser(path))
     parent = os.path.dirname(abs_path)
@@ -153,12 +193,23 @@ def export_techdraw_page(
         os.makedirs(parent, exist_ok=True)
 
     fmt = (export_format or os.path.splitext(abs_path)[1].lstrip(".")).strip().lower()
-    if fmt == "pdf":
-        TechDrawGui.exportPageAsPdf(page, abs_path)
-    elif fmt == "svg":
-        TechDrawGui.exportPageAsSvg(page, abs_path)
-    else:
+    if fmt not in ("pdf", "svg"):
         raise ValueError(f"Unsupported TechDraw page export format '{fmt}'. Use 'pdf' or 'svg'.")
+
+    doc.recompute()
+    mdi_area, prev_sub = _ensure_page_scene_ready(gui, page)
+    try:
+        if fmt == "pdf":
+            TechDrawGui.exportPageAsPdf(page, abs_path)
+        else:
+            TechDrawGui.exportPageAsSvg(page, abs_path)
+    finally:
+        if mdi_area is not None and prev_sub is not None and hasattr(mdi_area, "setActiveSubWindow"):
+            try:
+                if mdi_area.activeSubWindow() is not prev_sub:
+                    mdi_area.setActiveSubWindow(prev_sub)
+            except Exception:
+                pass
 
     return {
         "exported": True,

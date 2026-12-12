@@ -9,7 +9,7 @@ THIRD-PARTY INSPIRATIONS AND ATTRIBUTIONS
 --------------------------------------------------------------------------------
 
 While FreeCAD Tutor MCP is an independent implementation tailored for tutoring
-with FreeCAD 1.0/1.1+ and Claude Desktop on Windows, its design and several
+with FreeCAD 1.0/1.1/26.3+ and Claude Desktop on Windows, its design and several
 engineering patterns were directly inspired by the following open-source projects:
 
 1. theosib/FreeCAD-MCP-Server
@@ -54,7 +54,7 @@ engineering patterns were directly inspired by the following open-source project
 5. FreeCAD/FreeCAD
    URL:     https://github.com/FreeCAD/FreeCAD
    License: LGPL-2.1-or-later
-   Notes:   Upstream FreeCAD 1.1 source tree referenced for C++/Python runtime
+   Notes:   Upstream FreeCAD 1.1 / 26.3 source tree referenced for C++/Python runtime
             APIs (SketchObjectPyImp.cpp, DocumentObjectPyImp.cpp,
             FeaturePad.cpp, FeaturePocket.cpp, PartDesign::Plane, App::VarSet,
             and TechDrawGui).

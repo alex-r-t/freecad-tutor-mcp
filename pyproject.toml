@@ -4,8 +4,8 @@ build-backend = "hatchling.build"
 
 [project]
 name = "freecad-tutor-mcp"
-version = "0.4.1"
-description = "Tutor-focused MCP server and FreeCAD workbench for learning FreeCAD 1.0/1.1+ with Claude Desktop on Windows"
+version = "0.4.2"
+description = "Tutor-focused MCP server and FreeCAD workbench for learning FreeCAD 1.0/1.1/26.3+ with Claude Desktop on Windows"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "LGPL-2.1-or-later"

@@ -139,6 +139,17 @@ def _read_dependencies(pyproject_path: Path) -> list[str]:
         return []
 
 
+_VERSIONED_APPDATA_RE = re.compile(r"^v(\d+)-(\d+)$")
+
+
+def _appdata_version_key(path: Path) -> tuple[int, int]:
+    """Return numeric ``(major, minor)`` for ``v26-3`` / ``v1-1`` directories."""
+    match = _VERSIONED_APPDATA_RE.match(path.name)
+    if not match:
+        return (-1, -1)
+    return (int(match.group(1)), int(match.group(2)))
+
+
 def _find_freecad_addon_targets() -> list[Path]:
     """Find installed FreeCADTutorMCP workbench directories under %APPDATA%\\FreeCAD."""
     appdata = os.environ.get("APPDATA", "").strip()
@@ -149,8 +160,13 @@ def _find_freecad_addon_targets() -> list[Path]:
         return []
 
     targets: list[Path] = []
-    # Check versioned folders first (v1-1, v1-0, ...) then unversioned Mod/
-    for candidate in sorted(fc_root.glob("v1-*"), reverse=True) + [fc_root]:
+    # Check versioned folders first (v26-3, v1-1, v1-0, ...) numerically descending, then unversioned Mod/
+    versioned_dirs = sorted(
+        (d for d in fc_root.iterdir() if d.is_dir() and _VERSIONED_APPDATA_RE.match(d.name)),
+        key=_appdata_version_key,
+        reverse=True,
+    )
+    for candidate in versioned_dirs + [fc_root]:
         addon_dir = candidate / "Mod" / "FreeCADTutorMCP"
         if addon_dir.is_dir():
             targets.append(addon_dir)

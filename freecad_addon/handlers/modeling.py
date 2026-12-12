@@ -1065,6 +1065,7 @@ def create_techdraw_page(
         tpl = doc.addObject("TechDraw::DrawSVGTemplate", f"{page.Name}_Template")
         tpl.Template = tpl_path
         page.Template = tpl
+        doc.recompute()
 
     return {"document": doc.Name, "page": page.Name, "template": template}
 
@@ -1113,6 +1114,7 @@ def add_techdraw_view(
             view.Scale = float(scale)
             page.addView(view)
             created_name = view.Name
+        doc.recompute()
 
     return {
         "document": doc.Name,

@@ -4,7 +4,7 @@ This is a completely vibe-coded MCP server to help my brother learn FreeCAD with
 
 ---
 
-**FreeCAD Tutor MCP** connects **FreeCAD 1.0 / 1.1+** to **Claude Desktop** on Windows so you can ask Claude for help while you model.
+**FreeCAD Tutor MCP** connects **FreeCAD 1.0 / 1.1 / 26.3+** to **Claude Desktop** on Windows so you can ask Claude for help while you model.
 
 With it connected, Claude can:
 * **Show you where buttons are** — highlight toolbar buttons, menus, or panels right on your FreeCAD screen instead of making you hunt for them.
@@ -16,7 +16,7 @@ With it connected, Claude can:
 ## Before You Start
 
 Make sure you already have these installed on your Windows 10 or Windows 11 PC:
-1. **FreeCAD 1.0 or 1.1+** ([freecad.org](https://www.freecad.org/))
+1. **FreeCAD 1.0 / 1.1 / 26.3+** ([freecad.org](https://www.freecad.org/))
 2. **Claude Desktop** ([claude.ai/download](https://claude.ai/download))
 
 You do **not** need Git, Python, or a GitHub account.
@@ -87,11 +87,11 @@ Once both apps are open, try asking questions like:
 ## Full Tool List & Developer Details
 
 <details>
-<summary><strong>Click to expand: All 81 MCP tools (v0.4)</strong></summary>
+<summary><strong>Click to expand: All 81 MCP tools (v0.4+)</strong></summary>
 
 ### Read, Diagnose & Understand
 * **Connection, History & Updates:** `get_rpc_status`, `get_console_output`, `get_recent_activity`, `explain_freecad_error`, `get_undo_redo_status`, `check_for_updates`
-* **Documents & Objects:** `list_documents`, `get_document_graph` (with active `Body.Tip`, open Task panel controls, and plain-English error explanations), `inspect_object`, `tracked_recompute`
+* **Documents & Objects:** `list_documents`, `get_document_graph` (with active `Body.Tip`, open Task panel controls, and plain-English error explanations), `inspect_object`, `tracked_recompute` *(all document/object tools resolve both internal `Name` and display `Label`)*
 * **Shapes & Sketches:** `analyze_shape` (including optional deep `BOPCheck`), `find_edges`, `find_faces`, `measure_distance`, `get_sketch_diagnostics` (`DoF`, `FullyConstrained`, open vertices, missing/conflicting/redundant constraints)
 
 ### UI Guidance & Camera
@@ -130,9 +130,9 @@ Run the unit & mocked test suite:
 uv run pytest -v
 ```
 
-Run live FreeCAD verification (requires FreeCAD 1.0/1.1+ installed):
+Run live FreeCAD verification (requires FreeCAD 1.0/1.1/26.3+ installed):
 ```powershell
-freecadcmd.exe -c "import sys; sys.argv=['live_smoke.py','--headless']; exec(open('tests/live_smoke.py').read(), {'__name__':'__main__'})"
+freecadcmd.exe -c "import sys; sys.path.insert(0, 'tests'); import live_smoke; live_smoke.run_headless()"
 uv run python tests/live_smoke.py --gui
 ```
 
@@ -148,7 +148,7 @@ uv run python tests/live_smoke.py --gui
 * **[neka-nat/freecad-mcp](https://github.com/neka-nat/freecad-mcp)** *(Shirokuma / k tanaka, `MIT`)* — Inspired the hardened Qt main-thread GUI dispatcher (`rpc_server.py`: per-call response queues, `QueuedConnection` wakeups, bounded drag deferral) and the crash-safe `Gui.activeView()` / `saveImage` viewport guard (`get_view` TechDraw-tab safety).
 * **[spkane/freecad-addon-robust-mcp-server](https://github.com/spkane/freecad-addon-robust-mcp-server)** *(Sean P. Kane and contributors, `Apache-2.0 AND MIT`)* — Inspired GUI context and safety tooling (`get_selection` / `set_selection`, `list_workbenches` / `activate_workbench`, Report view `QTextEdit` capture in `get_console_output`, `undo` / `redo` transaction wrappers), FreeCAD 1.x `AttachmentSupport` compatibility handling, and local token authentication for the bridge.
 * **[sergiudanstan/freecad-mcp](https://github.com/sergiudanstan/freecad-mcp)** *(Dan Stan, `MIT`)* — Inspired `TechDraw` 2D drawing and template patterns (`create_techdraw_page`, `add_techdraw_view`, `add_techdraw_dimension`, `add_techdraw_section`, `export_techdraw_page`) and broad `Part` / `PartDesign` / `Sketcher` tool coverage.
-* **[FreeCAD/FreeCAD](https://github.com/FreeCAD/FreeCAD)** *(`LGPL-2.1-or-later`)* — Upstream FreeCAD 1.1 source tree referenced for Python/C++ APIs (`SketchObjectPyImp.cpp`, `DocumentObjectPyImp.cpp`, `FeaturePad.cpp`, `FeaturePocket.cpp`, `PartDesign::Plane`, `App::VarSet`, and `TechDrawGui`).
+* **[FreeCAD/FreeCAD](https://github.com/FreeCAD/FreeCAD)** *(`LGPL-2.1-or-later`)* — Upstream FreeCAD 1.1 / 26.3 source tree referenced for Python/C++ APIs (`SketchObjectPyImp.cpp`, `DocumentObjectPyImp.cpp`, `FeaturePad.cpp`, `FeaturePocket.cpp`, `PartDesign::Plane`, `App::VarSet`, and `TechDrawGui`).
 
 Other FreeCAD MCP ecosystem repositories surveyed during initial architecture research:
 * **[contextform/freecad-mcp](https://github.com/contextform/freecad-mcp)**

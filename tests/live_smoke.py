@@ -1,7 +1,7 @@
 """Live FreeCAD verification smoke script (headless CLI & live GUI TCP modes).
 
-Usage once FreeCAD 1.0/1.1+ is installed:
-  FreeCADCmd.exe tests/live_smoke.py --headless
+Usage once FreeCAD 1.0/1.1/26.3+ is installed:
+  FreeCADCmd.exe -c "import sys; sys.path.insert(0, 'tests'); import live_smoke; live_smoke.run_headless()"
   uv run python tests/live_smoke.py --gui
 """
 
@@ -9,7 +9,7 @@ import argparse
 from pathlib import Path
 import sys
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parent.parent if "__file__" in globals() else Path.cwd()
 
 
 def run_headless() -> None:
@@ -278,6 +278,12 @@ def run_gui(host: str, port: int) -> None:
             pdf_out = str(Path(tmpdir) / "live_sheet.pdf")
             pdf_res = bridge.call("export_techdraw_page", {"page_name": td_page["page"], "path": pdf_out, "doc_name": doc["name"]})
             assert pdf_res["exported"] is True and pdf_res["file_size_bytes"] > 0
+            svg_out = str(Path(tmpdir) / "live_sheet.svg")
+            svg_res = bridge.call("export_techdraw_page", {"page_name": td_page["page"], "path": svg_out, "doc_name": doc["name"]})
+            assert svg_res["exported"] is True and svg_res["file_size_bytes"] > 0
+            # Verify exporting TechDraw did not break subsequent 3D viewport camera control
+            after_vp = bridge.call("set_view", {"view_name": "Top"})
+            assert after_vp["view_name"] == "Top"
 
         activity = bridge.call("get_recent_activity", {"limit": 20, "doc_name": doc["name"]})
         assert activity["observer_active"] is True and activity["count"] > 0
@@ -290,18 +296,22 @@ def run_gui(host: str, port: int) -> None:
 
 
 def main() -> None:
+    # FreeCADCmd passes Boost args like '--pass' when invoked as a script; filter those out.
+    argv = [arg for arg in sys.argv[1:] if arg != "--pass"]
     parser = argparse.ArgumentParser()
-    group = parser.add_mutually_exclusive_group(required=True)
+    group = parser.add_mutually_exclusive_group(required=False)
     group.add_argument("--headless", action="store_true")
     group.add_argument("--gui", action="store_true")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=9876)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
-    if args.headless:
+    if args.gui:
+        run_gui(args.host, args.port)
+    elif args.headless or "FreeCAD" in sys.modules:
         run_headless()
     else:
-        run_gui(args.host, args.port)
+        parser.error("one of the arguments --headless --gui is required")
 
 
 if __name__ == "__main__":

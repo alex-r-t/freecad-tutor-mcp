@@ -80,19 +80,25 @@ function Resolve-FreeCADModDir {
         }
     }
 
-    # 2. Probe %APPDATA%\FreeCAD\v1-* (newest first), then unversioned Mod.
+    # 2. Probe %APPDATA%\FreeCAD\v*-* (newest numerically first, e.g. v26-3, v1-1), then unversioned Mod.
     $fcAppData = Join-Path $env:APPDATA "FreeCAD"
     if (Test-Path $fcAppData) {
-        $versioned = Get-ChildItem -Path $fcAppData -Directory -Filter "v1-*" -ErrorAction SilentlyContinue |
-            Sort-Object Name -Descending
+        $versioned = Get-ChildItem -Path $fcAppData -Directory -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -match '^v(\d+)-(\d+)$' } |
+            Sort-Object -Property @{
+                Expression = {
+                    if ($_.Name -match '^v(\d+)-(\d+)$') { [int]$Matches[1] * 10000 + [int]$Matches[2] } else { -1 }
+                }
+                Descending = $true
+            }
         foreach ($v in $versioned) {
             return (Join-Path $v.FullName "Mod")
         }
         return (Join-Path $fcAppData "Mod")
     }
 
-    # 3. Default for a fresh Windows 11 FreeCAD 1.1+ installation.
-    return (Join-Path $fcAppData "v1-1\Mod")
+    # 3. Default for a fresh Windows 11 FreeCAD 26.3+ installation.
+    return (Join-Path $fcAppData "v26-3\Mod")
 }
 
 function Find-UvExe {
@@ -332,6 +338,6 @@ with open(config_path, "w", encoding="utf-8", newline="\n") as f:
 
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
-Write-Host "  1. Launch (or restart) FreeCAD 1.0/1.1+. Check Report View for: 'FreeCAD Tutor MCP: RPC server auto-started on 127.0.0.1:9876'."
+Write-Host "  1. Launch (or restart) FreeCAD 26.3+ (or 1.0/1.1+). Check Report View for: 'FreeCAD Tutor MCP: RPC server auto-started on 127.0.0.1:9876'."
 Write-Host "  2. Fully Quit Claude Desktop from the Windows system tray and reopen it."
 Write-Host "  3. Recommended: Create a Claude Desktop Project named 'FreeCAD Course' and paste CLAUDE_PROJECT_INSTRUCTIONS.md."

@@ -99,3 +99,15 @@ def test_update_tutor_mcp_syncs_repo_and_freecad_mod(tmp_path: Path, monkeypatch
     assert (repo / "src" / "freecad_tutor_mcp" / "server.py").read_text(encoding="utf-8") == "# new server v0.4.1\n"
     assert (mod_addon / "InitGui.py").read_text(encoding="utf-8") == "# new init v0.4.1\n"
     assert (repo / ".update_backup" / "freecad_addon" / "InitGui.py").read_text(encoding="utf-8") == "# old init\n"
+
+
+def test_find_freecad_addon_targets_calver_and_legacy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    appdata = tmp_path / "AppData"
+    for folder in ("v1-1", "v26-3", "v27-1", "v9-0"):
+        (appdata / "FreeCAD" / folder / "Mod" / "FreeCADTutorMCP").mkdir(parents=True)
+    (appdata / "FreeCAD" / "Mod" / "FreeCADTutorMCP").mkdir(parents=True)
+    monkeypatch.setenv("APPDATA", str(appdata))
+
+    targets = updater._find_freecad_addon_targets()
+    names = [p.parts[-3] for p in targets]
+    assert names == ["v27-1", "v26-3", "v9-0", "v1-1", "FreeCAD"]
