@@ -59,6 +59,19 @@ Once both apps are open, try asking questions like:
 * *"Why won't my sketch turn green?"*
 * *"Look at what I selected and tell me why my fillet failed."*
 * *"Open a practice file and show me how Revolve works step by step."*
+* *"Check if there is a new update for FreeCAD Tutor MCP."*
+
+---
+
+## Updating Later
+
+* **Already on `v0.4.0` or newer?** Just ask Claude inside Claude Desktop:
+  *"Check if there is an update for FreeCAD Tutor MCP and install it."*
+* **Updating once from the November 2026 version (`v0.2`):**
+  1. **Close FreeCAD** and **fully quit Claude Desktop** (right-click its icon in the Windows system tray → **Quit**).
+  2. Download **`Source code (zip)`** from the **[Latest Release](https://github.com/alex-r-t/freecad-tutor-mcp/releases/latest)** and extract it.
+  3. Open the extracted folder and double-click **`install.bat`**. *(It updates both standard and Microsoft Store Claude Desktop configs automatically—your existing `FreeCAD Course` Project stays intact, and you can delete the old November folder afterward.)*
+  4. Reopen **FreeCAD** and **Claude Desktop**. After this one-time update, Claude can install future updates for you.
 
 ---
 
@@ -74,10 +87,10 @@ Once both apps are open, try asking questions like:
 ## Full Tool List & Developer Details
 
 <details>
-<summary><strong>Click to expand: All 79 MCP tools (v0.3)</strong></summary>
+<summary><strong>Click to expand: All 81 MCP tools (v0.4)</strong></summary>
 
 ### Read, Diagnose & Understand
-* **Connection & History:** `get_rpc_status`, `get_console_output`, `get_recent_activity`, `explain_freecad_error`, `get_undo_redo_status`
+* **Connection, History & Updates:** `get_rpc_status`, `get_console_output`, `get_recent_activity`, `explain_freecad_error`, `get_undo_redo_status`, `check_for_updates`
 * **Documents & Objects:** `list_documents`, `get_document_graph` (with active `Body.Tip`, open Task panel controls, and plain-English error explanations), `inspect_object`, `tracked_recompute`
 * **Shapes & Sketches:** `analyze_shape` (including optional deep `BOPCheck`), `find_edges`, `find_faces`, `measure_distance`, `get_sketch_diagnostics` (`DoF`, `FullyConstrained`, open vertices, missing/conflicting/redundant constraints)
 
@@ -98,7 +111,7 @@ Once both apps are open, try asking questions like:
 * **Parameters & Appearance:** `create_varset`, `set_property` (dimensions, formula expressions, and downstream breakage checks), `set_appearance` (visibility, transparency, color)
 * **Part (CSG) & Repair:** `create_part_primitive`, `boolean_operation` (`Fuse`, `Cut`, `Common`), `fillet_edges`, `chamfer_edges`, `refine_shape`, `part_extrude`, `part_revolve`, `part_mirror`, `create_compound`
 * **TechDraw (2D Drawings):** `create_techdraw_page`, `add_techdraw_view`, `add_techdraw_dimension`, `add_techdraw_section`, `export_techdraw_page` (PDF / SVG)
-* **Escape Hatch:** `execute_script` (undo-transaction-wrapped Python)
+* **Updates & Escape Hatch:** `update_tutor_mcp` (downloads & installs the latest tagged GitHub Release and syncs the FreeCAD addon), `execute_script` (undo-transaction-wrapped Python)
 
 </details>
 

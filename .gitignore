@@ -19,3 +19,5 @@ htmlcov/
 Thumbs.db
 .vscode/
 .idea/
+.update_backup*/
+.update_backup/

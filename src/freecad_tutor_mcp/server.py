@@ -15,6 +15,7 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from freecad_tutor_mcp.bridge import BridgeError, FreeCADBridge, RPCError
 from freecad_tutor_mcp.prompts import register_prompts
 from freecad_tutor_mcp.resources import register_resources
+from freecad_tutor_mcp.updater import UpdateError, check_for_updates as _check_updates_impl, update_tutor_mcp as _update_mcp_impl
 from freecad_tutor_mcp.schemas import (
     PartPrimitiveDimensions,
     SketchConstraintSpec,
@@ -36,7 +37,8 @@ Workflow rules:
 2. Search for specialized tools before scripting: Claude Desktop may defer some tools behind tool search. Before falling back to `execute_script`, search for and load matching 1-to-1 tools (`partdesign_*`, `find_edges`, `find_faces`, `measure_distance`, `set_view`, `set_draw_style`, `isolate_objects`, `save_document`/`open_document`/`close_document`/`export_document`, `delete_object`/`rename_object`/`duplicate_object`, `move_object_to_body`/`set_body_tip`/`reorder_feature`, `set_placement`, `set_property`, `set_appearance`, `create_datum_*`, `create_subshape_binder`, `create_std_part`, `create_varset`, `refine_shape`, `part_extrude`/`part_revolve`/`part_mirror`/`create_compound`, `map_sketch_to_face`/`validate_sketch`/`sketch_trim`, `add_techdraw_*`, `export_techdraw_page`, `explain_freecad_error`).
 3. Never guess FreeCAD menu or toolbar locations: call `find_ui_command` to get exact live menu paths, shortcuts, and why a button might be greyed out, and use `highlight_ui_element` to put a temporary spotlight on the button, menu, or panel in the live FreeCAD window.
 4. Do not mutate the student's active coursework file unless explicitly asked; prefer `create_document(name="Tutor_Demo")` for demonstrations, and never discard unsaved changes without consent.
-5. All editing tools are wrapped in FreeCAD undo transactions (`Ctrl+Z` / `undo`)."""
+5. All editing tools are wrapped in FreeCAD undo transactions (`Ctrl+Z` / `undo`).
+6. If the user asks to check for or install updates to FreeCAD Tutor MCP, use `check_for_updates` first and `update_tutor_mcp` when confirmed."""
 
 # Read-only tools run smoothly without confirmation prompts in Claude Desktop.
 READ_ONLY = ToolAnnotations(
@@ -1416,6 +1418,22 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             "export_techdraw_page",
             {"page_name": page_name, "path": path, "export_format": export_format, "doc_name": doc_name},
         )
+
+    @mcp.tool(annotations=READ_ONLY)
+    def check_for_updates() -> dict[str, Any]:
+        """Check GitHub Releases (alex-r-t/freecad-tutor-mcp) for a newer FreeCAD Tutor MCP release (works without FreeCAD running)."""
+        try:
+            return _check_updates_impl()
+        except (UpdateError, OSError, ValueError) as exc:
+            raise ToolError(_format_tool_error(exc)) from exc
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def update_tutor_mcp(force: bool = False) -> dict[str, Any]:
+        """Download and install the latest tagged GitHub Release of FreeCAD Tutor MCP and sync the FreeCAD workbench addon."""
+        try:
+            return _update_mcp_impl(force=force)
+        except (UpdateError, OSError, ValueError) as exc:
+            raise ToolError(_format_tool_error(exc)) from exc
 
     @mcp.tool(annotations=SAFE_EDIT)
     def execute_script(

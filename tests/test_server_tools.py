@@ -48,7 +48,7 @@ def test_tool_annotations_and_curated_surface():
     async def _inspect():
         tools = await mcp.list_tools()
         by_name = {t.name: t for t in tools}
-        assert len(tools) == 79
+        assert len(tools) == 81
 
         # Diagnostic & UI read tools must be read_only_hint=True
         for ro in (
@@ -74,6 +74,7 @@ def test_tool_annotations_and_curated_surface():
             "get_undo_redo_status",
             "set_draw_style",
             "isolate_objects",
+            "check_for_updates",
         ):
             assert by_name[ro].annotations.read_only_hint is True, f"{ro} should be readOnly"
 
@@ -125,6 +126,7 @@ def test_tool_annotations_and_curated_surface():
             "add_techdraw_dimension",
             "add_techdraw_section",
             "export_techdraw_page",
+            "update_tutor_mcp",
             "execute_script",
         ):
             assert by_name[rw].annotations.read_only_hint is False, f"{rw} should not be readOnly"
@@ -216,7 +218,7 @@ def test_stdio_entrypoint_end_to_end():
                 assert init_res.server_info.name == "freecad-tutor"
 
                 listed = await session.list_tools()
-                assert len(listed.tools) == 79
+                assert len(listed.tools) == 81
 
                 status_res = await session.call_tool("get_rpc_status", {})
                 status_payload = json.loads(status_res.content[0].text)
@@ -249,8 +251,8 @@ def test_every_mcp_tool_has_addon_handler(fake_freecad):
     async def _check():
         tools = await mcp.list_tools()
         tool_names = {t.name for t in tools}
-        # get_rpc_status is registered directly on RPCServer, not via _build_handler_map.
-        expected_in_map = tool_names - {"get_rpc_status"}
+        # Local MCP-server tools (status + updater) do not dispatch through _build_handler_map().
+        expected_in_map = tool_names - {"get_rpc_status", "check_for_updates", "update_tutor_mcp"}
         missing = sorted(expected_in_map - set(handler_map.keys()))
         assert missing == [], f"MCP tools missing from _build_handler_map(): {missing}"
 
