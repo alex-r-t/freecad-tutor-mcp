@@ -15,6 +15,15 @@ from mcp.types import ImageContent, TextContent, ToolAnnotations
 from freecad_tutor_mcp.bridge import BridgeError, FreeCADBridge, RPCError
 from freecad_tutor_mcp.prompts import register_prompts
 from freecad_tutor_mcp.resources import register_resources
+from freecad_tutor_mcp.schemas import (
+    PartPrimitiveDimensions,
+    SketchConstraintSpec,
+    SketchConstraintUpdateSpec,
+    SketchCornerFilletSpec,
+    SketchExternalGeometrySpec,
+    SketchGeometrySpec,
+    VarSetVariableSpec,
+)
 
 # IMPORTANT: Never log to stdout; stdout is reserved strictly for MCP JSON-RPC frames.
 logging.basicConfig(stream=sys.stderr, level=logging.INFO)
@@ -44,6 +53,13 @@ SAFE_EDIT = ToolAnnotations(
     idempotentHint=False,
     openWorldHint=False,
 )
+
+
+def _dump_models(items: list[Any] | None) -> list[dict[str, Any]] | None:
+    """Serialize validated Pydantic model lists into plain dicts for JSON-RPC."""
+    if items is None:
+        return None
+    return [item.model_dump(exclude_none=True) for item in items]
 
 
 def _format_tool_error(exc: Exception) -> str:
@@ -444,21 +460,21 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
     @mcp.tool(annotations=SAFE_EDIT)
     def edit_sketch(
         sketch_name: str,
-        geometries: list[dict[str, Any]] | None = None,
-        constraints: list[dict[str, Any]] | None = None,
+        geometries: list[SketchGeometrySpec] | None = None,
+        constraints: list[SketchConstraintSpec] | None = None,
         auto_constrain: bool = True,
-        update_constraints: list[dict[str, Any]] | None = None,
+        update_constraints: list[SketchConstraintUpdateSpec] | None = None,
         delete_constraint_indices: list[int] | None = None,
         delete_geometry_indices: list[int] | None = None,
-        external_geometries: list[dict[str, Any]] | None = None,
+        external_geometries: list[SketchExternalGeometrySpec] | None = None,
         toggle_construction: list[int] | None = None,
-        fillet_corners: list[dict[str, Any]] | None = None,
+        fillet_corners: list[SketchCornerFilletSpec] | None = None,
         doc_name: str = "",
     ) -> dict[str, Any]:
         """Add/edit/delete Sketch geometry & constraints with automatic Coincident/H/V constraining (undoable).
 
-        Constraint dict examples:
-        - `{"type": "Diameter", "first": 0, "value": 6.0}` (alias `"geometry"` also accepted)
+        Constraint examples:
+        - `{"type": "Diameter", "first": 0, "value": 6.0}`
         - `{"type": "Distance", "first": 0, "value": 40.0}`
         - `{"type": "Coincident", "first": 0, "first_pos": 2, "second": 1, "second_pos": 1}`
         """
@@ -466,15 +482,15 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             "edit_sketch",
             {
                 "sketch_name": sketch_name,
-                "geometries": geometries,
-                "constraints": constraints,
+                "geometries": _dump_models(geometries),
+                "constraints": _dump_models(constraints),
                 "auto_constrain": auto_constrain,
-                "update_constraints": update_constraints,
+                "update_constraints": _dump_models(update_constraints),
                 "delete_constraint_indices": delete_constraint_indices,
                 "delete_geometry_indices": delete_geometry_indices,
-                "external_geometries": external_geometries,
+                "external_geometries": _dump_models(external_geometries),
                 "toggle_construction": toggle_construction,
-                "fillet_corners": fillet_corners,
+                "fillet_corners": _dump_models(fillet_corners),
                 "doc_name": doc_name,
             },
         )
@@ -796,11 +812,14 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
     @mcp.tool(annotations=SAFE_EDIT)
     def create_varset(
         name: str = "VarSet",
-        variables: list[dict[str, Any]] | None = None,
+        variables: list[VarSetVariableSpec] | None = None,
         doc_name: str = "",
     ) -> dict[str, Any]:
         """Create a FreeCAD 1.0/1.1 App::VarSet parametric variable table (undoable)."""
-        return _call("create_varset", {"name": name, "variables": variables, "doc_name": doc_name})
+        return _call(
+            "create_varset",
+            {"name": name, "variables": _dump_models(variables), "doc_name": doc_name},
+        )
 
     @mcp.tool(annotations=SAFE_EDIT)
     def set_property(
@@ -1217,7 +1236,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
     @mcp.tool(annotations=SAFE_EDIT)
     def create_part_primitive(
         shape_type: str,
-        dimensions: dict[str, float] | None = None,
+        dimensions: PartPrimitiveDimensions | None = None,
         position: list[float] | None = None,
         name: str = "",
         doc_name: str = "",
@@ -1227,7 +1246,7 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
             "create_part_primitive",
             {
                 "shape_type": shape_type,
-                "dimensions": dimensions,
+                "dimensions": dimensions.model_dump(exclude_none=True) if dimensions is not None else None,
                 "position": position,
                 "name": name,
                 "doc_name": doc_name,

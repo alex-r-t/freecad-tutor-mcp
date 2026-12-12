@@ -285,3 +285,65 @@ def test_tool_errors_surface_detailed_messages():
         assert "Cannot connect to FreeCAD Tutor MCP" in str(bridge_exc.value)
 
     anyio.run(_run)
+
+
+def test_typed_pydantic_schemas_reject_unknown_keys_and_expose_json_schema():
+    """Verify edit_sketch, create_varset, and create_part_primitive advertise strict JSON Schemas."""
+    bridge = FakeBridge()
+    mcp = create_server(bridge=bridge)
+
+    async def _run():
+        tools = {t.name: t for t in await mcp.list_tools()}
+        edit_schema = tools["edit_sketch"].input_schema
+        assert "SketchConstraintSpec" in edit_schema.get("$defs", {})
+        con_def = edit_schema["$defs"]["SketchConstraintSpec"]
+        assert con_def["additionalProperties"] is False
+        assert set(con_def["required"]) == {"type", "first"}
+
+        # Valid canonical call forwards clean plain dicts to FreeCADBridge
+        await mcp.call_tool(
+            "edit_sketch",
+            {
+                "sketch_name": "Sk",
+                "geometries": [{"type": "circle", "center": [0, 0], "radius": 5.0}],
+                "constraints": [{"type": "Diameter", "first": 0, "value": 10.0}],
+            },
+        )
+        method, params = bridge.calls[-1]
+        assert method == "edit_sketch"
+        assert params["constraints"] == [{"type": "Diameter", "first": 0, "is_radians": False, "value": 10.0}]
+
+        # Guess/typo key ("geometry") is rejected BEFORE calling the bridge
+        before_count = len(bridge.calls)
+        with pytest.raises(ToolError) as bad_con:
+            await mcp.call_tool(
+                "edit_sketch",
+                {
+                    "sketch_name": "Sk",
+                    "constraints": [{"type": "Diameter", "geometry": 0, "value": 10.0}],
+                },
+            )
+        assert "extra_forbidden" in str(bad_con.value) or "Extra inputs are not permitted" in str(bad_con.value)
+        assert len(bridge.calls) == before_count
+
+        # Primitive dimensions schema rejects unknown key ("depth")
+        with pytest.raises(ToolError):
+            await mcp.call_tool(
+                "create_part_primitive",
+                {"shape_type": "Box", "dimensions": {"depth": 10.0}},
+            )
+        assert len(bridge.calls) == before_count
+
+        # VarSet variable schema works cleanly with valid spec and rejects extras
+        await mcp.call_tool(
+            "create_varset",
+            {"name": "Vars", "variables": [{"name": "Wall", "type": "Length", "value": 3.0}]},
+        )
+        assert bridge.calls[-1][0] == "create_varset"
+        with pytest.raises(ToolError):
+            await mcp.call_tool(
+                "create_varset",
+                {"name": "Vars", "variables": [{"name": "Wall", "units": "mm"}]},
+            )
+
+    anyio.run(_run)

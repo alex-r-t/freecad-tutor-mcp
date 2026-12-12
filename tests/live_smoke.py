@@ -160,22 +160,23 @@ def run_headless() -> None:
         step_closed = document.close_document(doc_name=step_doc["name"])
         assert step_closed["closed"] is True
 
-    # v0.3 checks: Diameter constraint with "geometry" alias + malformed guard, Datums, Refine, Part CSG, Sketch utilities
+    # v0.3 checks: canonical Diameter constraint + strict schema/key guards, Datums, Refine, Part CSG, Sketch utilities
     u_doc = document.create_document("V03Smoke")
     u_body = modeling.create_partdesign_body(name="UBody", doc_name=u_doc["name"])
     u_sk = modeling.create_sketch(body_name=u_body["name"], doc_name=u_doc["name"])
     c_res = modeling.edit_sketch(
         u_sk["name"],
         geometries=[{"type": "circle", "center": [0, 0], "radius": 5.0}],
-        constraints=[{"type": "Diameter", "geometry": 0, "value": 12.0}],
+        constraints=[{"type": "Diameter", "first": 0, "value": 12.0}],
         doc_name=u_doc["name"],
     )
     assert c_res["degrees_of_freedom"] == 2
-    try:
-        modeling.edit_sketch(u_sk["name"], constraints=[{"type": "Diameter", "value": 6.0}], doc_name=u_doc["name"])
-        raise AssertionError("Expected ValueError on malformed Diameter constraint")
-    except ValueError:
-        pass
+    for bad_con in ({"type": "Diameter", "value": 6.0}, {"type": "Diameter", "geometry": 0, "value": 6.0}):
+        try:
+            modeling.edit_sketch(u_sk["name"], constraints=[bad_con], doc_name=u_doc["name"])
+            raise AssertionError(f"Expected ValueError on invalid constraint {bad_con}")
+        except ValueError:
+            pass
 
     u_pad = modeling.pad_sketch(u_sk["name"], length=10.0, doc_name=u_doc["name"])
     circ_edges = inspection.find_edges(u_pad["name"], curve_type="Circle", doc_name=u_doc["name"])["edges"]

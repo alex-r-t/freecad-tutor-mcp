@@ -249,8 +249,22 @@ _UNARY_VAL = frozenset({"Radius", "Diameter", "Weight"})
 _BINARY_GEO = frozenset({"Tangent", "Parallel", "Perpendicular", "Equal"})
 
 
+_ALLOWED_CONSTRAINT_KEYS = frozenset({
+    "type",
+    "first",
+    "first_pos",
+    "second",
+    "second_pos",
+    "third",
+    "third_pos",
+    "value",
+    "is_radians",
+    "name",
+})
+
+
 def _build_sketcher_constraint(Sketcher: Any, sketch: Any, con_spec: dict[str, Any]) -> Any:
-    """Normalize and strictly validate constraint specs before invoking FreeCAD's C++ bindings.
+    """Strictly validate canonical constraint specs before invoking FreeCAD's C++ bindings.
 
     Important: FreeCAD's C++ ConstraintPy::PyInit can segfault if given mismatched
     argument types (e.g. a float diameter where an integer geometry index is expected).
@@ -258,31 +272,23 @@ def _build_sketcher_constraint(Sketcher: Any, sketch: Any, con_spec: dict[str, A
     if not isinstance(con_spec, dict) or not con_spec.get("type"):
         raise ValueError("Each constraint dict must specify a non-empty 'type' string.")
 
+    unknown_keys = sorted(set(con_spec.keys()) - _ALLOWED_CONSTRAINT_KEYS)
+    if unknown_keys:
+        raise ValueError(
+            f"Unknown key(s) in Sketcher constraint: {unknown_keys}. "
+            f"Allowed keys: {sorted(_ALLOWED_CONSTRAINT_KEYS)}."
+        )
+
     ctype = str(con_spec["type"]).strip()
     geo_list = getattr(sketch, "Geometry", None)
     geo_count = len(geo_list) if geo_list is not None else getattr(sketch, "GeometryCount", None)
 
-    # Support intuitive aliases models sometimes guess (e.g. "geometry" -> "first").
     first = con_spec.get("first")
-    if first is None:
-        first = con_spec.get("geometry")
-    if first is None:
-        first = con_spec.get("geo")
     first_pos = con_spec.get("first_pos")
-    if first_pos is None:
-        first_pos = con_spec.get("point1", con_spec.get("point", con_spec.get("pos")))
     second = con_spec.get("second")
-    if second is None:
-        second = con_spec.get("geometry2", con_spec.get("geo2"))
     second_pos = con_spec.get("second_pos")
-    if second_pos is None:
-        second_pos = con_spec.get("point2")
     third = con_spec.get("third")
-    if third is None:
-        third = con_spec.get("geometry3", con_spec.get("geo3"))
     third_pos = con_spec.get("third_pos")
-    if third_pos is None:
-        third_pos = con_spec.get("point3")
 
     has_value = con_spec.get("value") is not None and not isinstance(con_spec.get("value"), bool)
 

@@ -1091,14 +1091,22 @@ def test_v03_constraint_validation_close_step_downstream_and_utilities(fake_free
     sk.DoF = 1
     sk.FullyConstrained = False
 
-    # Alias "geometry": 0 -> works without crashing
+    # Canonical "first": 0 works cleanly
     res = modeling.edit_sketch(
         "ValSketch",
         geometries=[{"type": "circle", "center": [0, 0], "radius": 5.0}],
-        constraints=[{"type": "Diameter", "geometry": 0, "value": 6.0}],
+        constraints=[{"type": "Diameter", "first": 0, "value": 6.0}],
         doc_name=doc.Name,
     )
     assert len(res["added_constraint_indices"]) == 1
+
+    # Unknown/alias keys ("geometry", "radians") are strictly rejected
+    with pytest.raises(ValueError, match="Unknown key"):
+        modeling.edit_sketch(
+            "ValSketch",
+            constraints=[{"type": "Diameter", "geometry": 0, "value": 6.0}],
+            doc_name=doc.Name,
+        )
 
     # Missing geometry index must raise ValueError BEFORE touching Sketcher.Constraint
     with pytest.raises(ValueError, match="requires integer 'first'"):
