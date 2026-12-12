@@ -8,6 +8,7 @@ from handlers.common import (
     find_parent_body,
     require_gui,
     resolve_doc,
+    resolve_obj,
     resolve_origin_feature,
     set_attachment_support,
     undo_transaction,
@@ -32,9 +33,7 @@ def _resolve_target_support(doc: Any, body: Any | None, support_name: str, subel
         origin_feat = resolve_origin_feature(body, support_name)
         if origin_feat is not None:
             return origin_feat, ""
-    target = doc.getObject(support_name)
-    if target is None:
-        raise ValueError(f"Support object not found: {support_name}")
+    target = resolve_obj(doc, support_name, label="Support object")
     sub = subelements[0] if subelements else ""
     return target, sub
 
@@ -45,9 +44,7 @@ def _resolve_target_support(doc: Any, body: Any | None, support_name: str, subel
 def delete_object(object_name: str, force: bool = False, doc_name: str = "") -> dict[str, Any]:
     """Delete an object from the document safely inside an undo transaction."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
 
     # Ignore pure structural container back-references (Body / App::Part / Origin)
     # unless the container itself is what's being deleted.
@@ -96,9 +93,7 @@ def rename_object(object_name: str, new_label: str, doc_name: str = "") -> dict[
     if not label:
         raise ValueError("new_label cannot be empty")
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
 
     old_label = getattr(obj, "Label", obj.Name)
     with undo_transaction(doc, f"Rename {obj.Name}"):
@@ -114,9 +109,7 @@ def duplicate_object(
 ) -> dict[str, Any]:
     """Duplicate an object using FreeCAD's Edit -> Duplicate selection (`copyObject`)."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
 
     with undo_transaction(doc, f"Duplicate {obj.Name}"):
         copied = doc.copyObject(obj, bool(copy_dependencies))
@@ -133,12 +126,10 @@ def duplicate_object(
 def move_object_to_body(object_name: str, body_name: str, doc_name: str = "") -> dict[str, Any]:
     """Move a Sketch or compatible feature into a PartDesign::Body."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
-    body = doc.getObject(body_name)
-    if body is None or getattr(body, "TypeId", "") != "PartDesign::Body":
-        raise ValueError(f"Target PartDesign::Body not found: {body_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
+    body = resolve_obj(doc, body_name, label="PartDesign::Body")
+    if getattr(body, "TypeId", "") != "PartDesign::Body":
+        raise ValueError(f"Target '{body_name}' is not a PartDesign::Body")
 
     old_body = find_parent_body(doc, obj)
     if old_body is body:
@@ -164,14 +155,12 @@ def move_object_to_body(object_name: str, body_name: str, doc_name: str = "") ->
 def set_body_tip(body_name: str, feature_name: str = "", doc_name: str = "") -> dict[str, Any]:
     """Set (or reset to the latest shape feature) a PartDesign::Body's Tip."""
     doc = resolve_doc(doc_name)
-    body = doc.getObject(body_name)
-    if body is None or getattr(body, "TypeId", "") != "PartDesign::Body":
-        raise ValueError(f"PartDesign::Body not found: {body_name}")
+    body = resolve_obj(doc, body_name, label="PartDesign::Body")
+    if getattr(body, "TypeId", "") != "PartDesign::Body":
+        raise ValueError(f"Object '{body_name}' is not a PartDesign::Body")
 
     if feature_name:
-        feat = doc.getObject(feature_name)
-        if feat is None:
-            raise ValueError(f"Feature not found: {feature_name}")
+        feat = resolve_obj(doc, feature_name, label="Feature")
         if feat not in (getattr(body, "Group", []) or []):
             raise ValueError(f"Feature '{feature_name}' does not belong to Body '{body.Name}'.")
     else:
@@ -197,11 +186,9 @@ def reorder_feature(
 ) -> dict[str, Any]:
     """Reorder a feature inside a PartDesign::Body's Group (empty `after_feature` moves to start)."""
     doc = resolve_doc(doc_name)
-    feat = doc.getObject(feature_name)
-    if feat is None:
-        raise ValueError(f"Feature not found: {feature_name}")
+    feat = resolve_obj(doc, feature_name, label="Feature")
 
-    body = doc.getObject(body_name) if body_name else find_parent_body(doc, feat)
+    body = resolve_obj(doc, body_name, label="PartDesign::Body") if body_name else find_parent_body(doc, feat)
     if body is None or getattr(body, "TypeId", "") != "PartDesign::Body":
         raise ValueError(f"Owning PartDesign::Body not found for '{feature_name}'.")
 
@@ -211,8 +198,8 @@ def reorder_feature(
 
     group.remove(feat)
     if after_feature:
-        anchor = doc.getObject(after_feature)
-        if anchor is None or anchor not in group:
+        anchor = resolve_obj(doc, after_feature, label="Anchor feature")
+        if anchor not in group:
             raise ValueError(f"Anchor feature '{after_feature}' not found in Body '{body.Name}'.")
         group.insert(group.index(anchor) + 1, feat)
     else:
@@ -243,9 +230,7 @@ def set_placement(
 ) -> dict[str, Any]:
     """Move or rotate an object cleanly via its Placement (absolute or relative delta)."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
     if not hasattr(obj, "Placement"):
         raise ValueError(f"Object '{obj.Name}' does not have a Placement property.")
 
@@ -291,9 +276,7 @@ def _create_datum_geometry(
     import PartDesign  # noqa: F401 - registers PartDesign::Line / Point in 1.1+
 
     doc = resolve_doc(doc_name)
-    body = doc.getObject(body_name)
-    if body is None:
-        raise ValueError(f"Body not found: {body_name}")
+    body = resolve_obj(doc, body_name, label="Body")
 
     target, sub_str = _resolve_target_support(doc, body, attachment_support, subelements)
     with undo_transaction(doc, f"Create {default_name}"):
@@ -385,16 +368,12 @@ def create_subshape_binder(
         raise ValueError("Provide at least one source object name for SubShapeBinder.")
 
     doc = resolve_doc(doc_name)
-    body = doc.getObject(body_name)
-    if body is None:
-        raise ValueError(f"Body not found: {body_name}")
+    body = resolve_obj(doc, body_name, label="Body")
 
     support_items: list[tuple[Any, list[str]]] = []
     subs = list(subelements or [])
     for idx, src_name in enumerate(source_objects):
-        src = doc.getObject(src_name)
-        if src is None:
-            raise ValueError(f"Source object not found: {src_name}")
+        src = resolve_obj(doc, src_name, label="Source object")
         sub_list = [subs[idx]] if idx < len(subs) and subs[idx] else [""]
         support_items.append((src, sub_list))
 
@@ -425,9 +404,7 @@ def create_std_part(
     doc = resolve_doc(doc_name)
     to_add = []
     for obj_name in object_names or []:
-        obj = doc.getObject(obj_name)
-        if obj is None:
-            raise ValueError(f"Object not found: {obj_name}")
+        obj = resolve_obj(doc, obj_name, label="Object")
         to_add.append(obj)
 
     with undo_transaction(doc, f"Create {name or 'Part'}"):
@@ -449,9 +426,7 @@ def create_std_part(
 def refine_shape(object_name: str, name: str = "", doc_name: str = "") -> dict[str, Any]:
     """Create a Part::Refine feature removing redundant collinear/coplanar seam edges."""
     doc = resolve_doc(doc_name)
-    src = doc.getObject(object_name)
-    if src is None:
-        raise ValueError(f"Source object not found: {object_name}")
+    src = resolve_obj(doc, object_name, label="Source object")
 
     with undo_transaction(doc, f"Refine {src.Name}"):
         refined = doc.addObject("Part::Refine", name or f"{src.Name}_Refined")
@@ -480,9 +455,7 @@ def part_extrude(
 ) -> dict[str, Any]:
     """Extrude a 2D wire/sketch/face using the Part workbench (Part::Extrusion)."""
     doc = resolve_doc(doc_name)
-    base = doc.getObject(object_name)
-    if base is None:
-        raise ValueError(f"Base object not found: {object_name}")
+    base = resolve_obj(doc, object_name, label="Base object")
 
     with undo_transaction(doc, f"Part Extrude {base.Name}"):
         ext = doc.addObject("Part::Extrusion", name or "Extrude")
@@ -520,9 +493,7 @@ def part_revolve(
 ) -> dict[str, Any]:
     """Revolve a 2D profile around an axis using the Part workbench (Part::Revolution)."""
     doc = resolve_doc(doc_name)
-    src = doc.getObject(object_name)
-    if src is None:
-        raise ValueError(f"Source object not found: {object_name}")
+    src = resolve_obj(doc, object_name, label="Source object")
 
     with undo_transaction(doc, f"Part Revolve {src.Name}"):
         rev = doc.addObject("Part::Revolution", name or "Revolve")
@@ -548,9 +519,7 @@ def part_mirror(
 ) -> dict[str, Any]:
     """Mirror a solid or shape across a plane using the Part workbench (Part::Mirroring)."""
     doc = resolve_doc(doc_name)
-    src = doc.getObject(object_name)
-    if src is None:
-        raise ValueError(f"Source object not found: {object_name}")
+    src = resolve_obj(doc, object_name, label="Source object")
 
     with undo_transaction(doc, f"Part Mirror {src.Name}"):
         mir = doc.addObject("Part::Mirroring", name or f"{src.Name}_Mirror")
@@ -574,9 +543,7 @@ def create_compound(
     doc = resolve_doc(doc_name)
     links = []
     for obj_name in object_names:
-        obj = doc.getObject(obj_name)
-        if obj is None:
-            raise ValueError(f"Object not found: {obj_name}")
+        obj = resolve_obj(doc, obj_name, label="Object")
         links.append(obj)
 
     with undo_transaction(doc, "Create Compound"):
@@ -600,9 +567,9 @@ def map_sketch_to_face(
 ) -> dict[str, Any]:
     """Re-attach an existing Sketch onto an Origin plane, DatumPlane, or solid face."""
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None or not hasattr(sketch, "ConstraintCount"):
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
+    if not hasattr(sketch, "ConstraintCount"):
+        raise ValueError(f"Object '{sketch_name}' is not a Sketch")
 
     body = find_parent_body(doc, sketch)
     target, sub_str = _resolve_target_support(doc, body, support_object, subelements)
@@ -629,9 +596,9 @@ def validate_sketch(
 ) -> dict[str, Any]:
     """Run Sketcher validation for missing coincidents & open vertices (with optional auto-fix)."""
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None or not hasattr(sketch, "ConstraintCount"):
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
+    if not hasattr(sketch, "ConstraintCount"):
+        raise ValueError(f"Object '{sketch_name}' is not a Sketch")
 
     open_before = len(getattr(sketch, "OpenVertices", []) or [])
     missing_before = 0
@@ -676,9 +643,9 @@ def sketch_trim(
 ) -> dict[str, Any]:
     """Trim a sketch line/arc/circle segment near `[x, y]` using Sketcher's Trim tool."""
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None or not hasattr(sketch, "ConstraintCount"):
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
+    if not hasattr(sketch, "ConstraintCount"):
+        raise ValueError(f"Object '{sketch_name}' is not a Sketch")
     if not hasattr(sketch, "trim"):
         raise RuntimeError(f"Sketch '{sketch.Name}' does not expose trim().")
     if len(point) < 2:
@@ -772,13 +739,11 @@ def isolate_objects(
 ) -> dict[str, Any]:
     """Hide everything except `object_names` (or restore visibility with `show_all=True`)."""
     doc = resolve_doc(doc_name)
-    targets = set(object_names or [])
-    if not show_all and not targets:
+    raw_targets = list(object_names or [])
+    if not show_all and not raw_targets:
         raise ValueError("Provide `object_names` to isolate, or pass `show_all=True` to show all solids.")
 
-    for name in targets:
-        if doc.getObject(name) is None:
-            raise ValueError(f"Object not found: {name}")
+    targets = {resolve_obj(doc, name, label="Object").Name for name in raw_targets}
 
     visible_now: list[str] = []
     hidden_now: list[str] = []

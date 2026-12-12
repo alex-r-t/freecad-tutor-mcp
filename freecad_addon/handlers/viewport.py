@@ -7,7 +7,7 @@ from typing import Any
 
 import FreeCAD
 
-from handlers.common import require_gui, resolve_doc
+from handlers.common import require_gui, resolve_doc, resolve_obj
 
 MAX_AUTO_SCREENSHOT_EDGE = 1024
 MAX_WINDOW_SCREENSHOT_EDGE = 1280
@@ -94,9 +94,7 @@ def _apply_camera_view(
 
     if focus_object:
         doc = resolve_doc()
-        obj = doc.getObject(focus_object)
-        if obj is None:
-            raise ValueError(f"Object not found for focus_object: {focus_object}")
+        obj = resolve_obj(doc, focus_object, label="focus_object")
         gui.Selection.clearSelection()
         gui.Selection.addSelection(obj)
         gui.runCommand("Std_ViewFitSelection")

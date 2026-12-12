@@ -14,6 +14,7 @@ from handlers.common import (
     collect_downstream_errors,
     find_parent_body,
     resolve_doc,
+    resolve_obj,
     resolve_origin_feature,
     set_attachment_support,
     snapshot_invalid_objects,
@@ -35,10 +36,8 @@ _VARSET_TYPE_MAP = {
 
 
 def _resolve_object_and_body(doc: Any, object_name: str, label: str = "Object") -> tuple[Any, Any]:
-    """Look up an object and its owning PartDesign::Body (raising a clear error if missing)."""
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"{label} not found: {object_name}")
+    """Look up an object by Name/Label and its owning PartDesign::Body."""
+    obj = resolve_obj(doc, object_name, label=label)
     body = find_parent_body(doc, obj)
     if body is None:
         raise ValueError(f"{label} '{object_name}' is not inside a PartDesign::Body")
@@ -73,14 +72,14 @@ def _resolve_reference_tuple(
     if ":" in spec or "." in spec:
         sep = ":" if ":" in spec else "."
         obj_name, sub_name = spec.split(sep, 1)
-        target = doc.getObject(obj_name.strip())
-        if target is None:
-            raise ValueError(f"Referenced object not found: {obj_name}")
+        target = resolve_obj(doc, obj_name.strip(), label="Referenced object")
         return (target, [sub_name.strip()])
 
-    target = doc.getObject(spec)
-    if target is not None:
+    try:
+        target = resolve_obj(doc, spec, label="Referenced object")
         return (target, [""])
+    except ValueError:
+        pass
 
     if sketch is not None:
         return (sketch, [spec])
@@ -340,9 +339,7 @@ def partdesign_sweep(
 
     doc = resolve_doc(doc_name)
     profile, body = _resolve_object_and_body(doc, profile_name, label="Profile sketch")
-    spine = doc.getObject(spine_name)
-    if spine is None:
-        raise ValueError(f"Spine object not found: {spine_name}")
+    spine = resolve_obj(doc, spine_name, label="Spine object")
 
     type_id = "PartDesign::SubtractivePipe" if subtractive else "PartDesign::AdditivePipe"
     default_label = "SubtractivePipe" if subtractive else "AdditivePipe"
@@ -550,18 +547,14 @@ def create_datum_plane(
     import PartDesign  # noqa: F401 - required before instantiating PartDesign::Plane in 1.1+
 
     doc = resolve_doc(doc_name)
-    body = doc.getObject(body_name)
-    if body is None:
-        raise ValueError(f"Body not found: {body_name}")
+    body = resolve_obj(doc, body_name, label="Body")
 
     origin_target = resolve_origin_feature(body, attachment_support)
     if origin_target is not None:
         target = origin_target
         sub_str = ""
     else:
-        target = doc.getObject(attachment_support)
-        if target is None:
-            raise ValueError(f"Attachment support object not found: {attachment_support}")
+        target = resolve_obj(doc, attachment_support, label="Attachment support object")
         sub_str = (subelements[0] if subelements else "")
 
     with undo_transaction(doc, "Create Datum Plane"):
@@ -654,9 +647,7 @@ def set_property(
 ) -> dict[str, Any]:
     """Modify a Data-tab property, bind a parametric expression, or add a VarSet variable."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
 
     before_invalid = snapshot_invalid_objects(doc)
 
@@ -714,9 +705,7 @@ def set_appearance(
 ) -> dict[str, Any]:
     """Update object visibility, transparency (0-100), or RGB shape color in the View tab."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
 
     vobj = getattr(obj, "ViewObject", None)
     if vobj is None:

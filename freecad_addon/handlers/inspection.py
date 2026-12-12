@@ -8,6 +8,7 @@ import FreeCAD
 from handlers.common import (
     check_tnp_attachment,
     resolve_doc,
+    resolve_obj,
     safe_error_description,
     safe_is_valid,
     sanitize_json,
@@ -15,16 +16,23 @@ from handlers.common import (
 )
 from handlers.error_kb import explain_freecad_error
 
+_DEFAULT_MAX_PROPERTIES = 200
+_DEFAULT_MAX_ELEMENTS = 100
 
-def inspect_object(name: str, doc_name: str = "") -> dict[str, Any]:
+
+def inspect_object(
+    name: str,
+    doc_name: str = "",
+    max_properties: int = _DEFAULT_MAX_PROPERTIES,
+) -> dict[str, Any]:
     """Full property dump, validity, dependency info, and shape summary for one object."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(name)
-    if obj is None:
-        raise ValueError(f"Object not found: {name}")
+    obj = resolve_obj(doc, name, label="Object")
 
+    all_props = list(obj.PropertiesList)
+    limit = max(1, int(max_properties))
     properties: dict[str, Any] = {}
-    for prop_name in obj.PropertiesList:
+    for prop_name in all_props[:limit]:
         try:
             val = getattr(obj, prop_name)
             properties[prop_name] = {
@@ -46,6 +54,8 @@ def inspect_object(name: str, doc_name: str = "") -> dict[str, Any]:
         "tnp_warning": check_tnp_attachment(obj),
         "dependencies": [d.Name for d in obj.InList],
         "sources": [s.Name for s in obj.OutList],
+        "properties_count": len(all_props),
+        "properties_truncated": len(all_props) > limit,
         "properties": properties,
     }
     try:
@@ -205,19 +215,27 @@ def _select_subelements(obj: Any, sub_names: list[str]) -> bool:
         return False
 
 
-def analyze_shape(name: str, deep_check: bool = False, doc_name: str = "") -> dict[str, Any]:
+def analyze_shape(
+    name: str,
+    deep_check: bool = False,
+    doc_name: str = "",
+    max_faces: int = _DEFAULT_MAX_ELEMENTS,
+    max_edges: int = _DEFAULT_MAX_ELEMENTS,
+) -> dict[str, Any]:
     """Detailed topological analysis of an object's Shape, with optional OCC BOPCheck."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(name)
-    if obj is None:
-        raise ValueError(f"Object not found: {name}")
+    obj = resolve_obj(doc, name, label="Object")
     if not hasattr(obj, "Shape") or obj.Shape is None or obj.Shape.isNull():
         raise ValueError(f"Object '{name}' has no shape")
 
     shape = obj.Shape
+    f_cap = max(1, int(max_faces))
+    e_cap = max(1, int(max_edges))
     result = _basic_shape_info(shape)
-    result["faces"] = [_build_face_info(i, face) for i, face in enumerate(shape.Faces)]
-    result["edges"] = [_build_edge_info(i, edge) for i, edge in enumerate(shape.Edges)]
+    result["faces"] = [_build_face_info(i, face) for i, face in enumerate(shape.Faces[:f_cap])]
+    result["edges"] = [_build_edge_info(i, edge) for i, edge in enumerate(shape.Edges[:e_cap])]
+    result["faces_truncated"] = len(shape.Faces) > f_cap
+    result["edges_truncated"] = len(shape.Edges) > e_cap
 
     if deep_check:
         if hasattr(shape, "check"):
@@ -249,12 +267,11 @@ def find_edges(
     select_matches: bool = False,
     doc_name: str = "",
     tolerance: float = 1e-3,
+    max_results: int = _DEFAULT_MAX_ELEMENTS,
 ) -> dict[str, Any]:
     """Find edges on an object's Shape matching direction, length, curve type, or proximity."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
     if not hasattr(obj, "Shape") or obj.Shape is None or obj.Shape.isNull():
         raise ValueError(f"Object '{object_name}' has no shape")
 
@@ -295,15 +312,19 @@ def find_edges(
     if near_point is not None and max_distance is None:
         matches.sort(key=lambda m: m.get("distance_to_point", float("inf")))
 
-    edge_names = [m["name"] for m in matches]
+    cap = max(1, int(max_results))
+    capped = matches[:cap]
+    edge_names = [m["name"] for m in capped]
     selected = _select_subelements(obj, edge_names) if select_matches else False
 
     return {
         "object": obj.Name,
-        "count": len(matches),
+        "count": len(capped),
+        "total_matches": len(matches),
+        "truncated": len(matches) > cap,
         "edge_names": edge_names,
         "selected_in_gui": selected,
-        "edges": matches,
+        "edges": capped,
     }
 
 
@@ -319,12 +340,11 @@ def find_faces(
     select_matches: bool = False,
     doc_name: str = "",
     tolerance: float = 1e-3,
+    max_results: int = _DEFAULT_MAX_ELEMENTS,
 ) -> dict[str, Any]:
     """Find faces on an object's Shape matching normal direction, area, surface type, or proximity."""
     doc = resolve_doc(doc_name)
-    obj = doc.getObject(object_name)
-    if obj is None:
-        raise ValueError(f"Object not found: {object_name}")
+    obj = resolve_obj(doc, object_name, label="Object")
     if not hasattr(obj, "Shape") or obj.Shape is None or obj.Shape.isNull():
         raise ValueError(f"Object '{object_name}' has no shape")
 
@@ -360,15 +380,19 @@ def find_faces(
     if near_point is not None and max_distance is None:
         matches.sort(key=lambda m: m.get("distance_to_point", float("inf")))
 
-    face_names = [m["name"] for m in matches]
+    cap = max(1, int(max_results))
+    capped = matches[:cap]
+    face_names = [m["name"] for m in capped]
     selected = _select_subelements(obj, face_names) if select_matches else False
 
     return {
         "object": obj.Name,
-        "count": len(matches),
+        "count": len(capped),
+        "total_matches": len(matches),
+        "truncated": len(matches) > cap,
         "face_names": face_names,
         "selected_in_gui": selected,
-        "faces": matches,
+        "faces": capped,
     }
 
 
@@ -381,14 +405,14 @@ def measure_distance(
 ) -> dict[str, Any]:
     """Measure the exact minimum distance between two objects or sub-elements (Face/Edge/Vertex)."""
     doc = resolve_doc(doc_name)
-    obj1 = doc.getObject(object1)
-    if obj1 is None or not hasattr(obj1, "Shape") or obj1.Shape is None or obj1.Shape.isNull():
-        raise ValueError(f"First object '{object1}' not found or has no shape")
+    obj1 = resolve_obj(doc, object1, label="First object")
+    if not hasattr(obj1, "Shape") or obj1.Shape is None or obj1.Shape.isNull():
+        raise ValueError(f"First object '{object1}' has no shape")
 
     target2_name = object2 or object1
-    obj2 = doc.getObject(target2_name)
-    if obj2 is None or not hasattr(obj2, "Shape") or obj2.Shape is None or obj2.Shape.isNull():
-        raise ValueError(f"Second object '{target2_name}' not found or has no shape")
+    obj2 = resolve_obj(doc, target2_name, label="Second object")
+    if not hasattr(obj2, "Shape") or obj2.Shape is None or obj2.Shape.isNull():
+        raise ValueError(f"Second object '{target2_name}' has no shape")
 
     shape1 = obj1.Shape.getElement(subelement1) if subelement1 else obj1.Shape
     shape2 = obj2.Shape.getElement(subelement2) if subelement2 else obj2.Shape

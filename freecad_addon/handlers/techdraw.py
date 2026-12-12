@@ -8,6 +8,7 @@ import FreeCAD
 from handlers.common import (
     require_gui,
     resolve_doc,
+    resolve_obj,
     undo_transaction,
     verify_object_valid,
 )
@@ -41,12 +42,8 @@ def add_techdraw_dimension(
         raise ValueError("Provide at least one 2D reference edge or vertex (e.g. ['Edge0']).")
 
     doc = resolve_doc(doc_name)
-    page = doc.getObject(page_name)
-    if page is None:
-        raise ValueError(f"TechDraw page not found: {page_name}")
-    view = doc.getObject(view_name)
-    if view is None:
-        raise ValueError(f"TechDraw view not found: {view_name}")
+    page = resolve_obj(doc, page_name, label="TechDraw page")
+    view = resolve_obj(doc, view_name, label="TechDraw view")
 
     valid_types = (
         "Distance",
@@ -100,12 +97,8 @@ def add_techdraw_section(
 ) -> dict[str, Any]:
     """Add a cross-section view (TechDraw::DrawViewSection) cutting through a BaseView."""
     doc = resolve_doc(doc_name)
-    page = doc.getObject(page_name)
-    if page is None:
-        raise ValueError(f"TechDraw page not found: {page_name}")
-    base_view = doc.getObject(base_view_name)
-    if base_view is None:
-        raise ValueError(f"Base TechDraw view not found: {base_view_name}")
+    page = resolve_obj(doc, page_name, label="TechDraw page")
+    base_view = resolve_obj(doc, base_view_name, label="Base TechDraw view")
 
     normal = section_normal or [0.0, 0.0, 1.0]
     origin = section_origin or [0.0, 0.0, 0.0]
@@ -152,9 +145,7 @@ def export_techdraw_page(
     import TechDrawGui
 
     doc = resolve_doc(doc_name)
-    page = doc.getObject(page_name)
-    if page is None:
-        raise ValueError(f"TechDraw page not found: {page_name}")
+    page = resolve_obj(doc, page_name, label="TechDraw page")
 
     abs_path = os.path.abspath(os.path.expanduser(path))
     parent = os.path.dirname(abs_path)

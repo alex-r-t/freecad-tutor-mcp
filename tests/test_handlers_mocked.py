@@ -1262,3 +1262,55 @@ def test_v03_constraint_validation_close_step_downstream_and_utilities(fake_free
         utilities.delete_object("Pad", doc_name=doc.Name)
     del_res = utilities.delete_object("Fillet", doc_name=doc.Name)
     assert del_res["deleted"] is True
+
+
+def test_v041_label_lookup_sketch_preflight_script_diff_and_payload_caps(fake_freecad):
+    fc, _ = fake_freecad
+    from handlers import common, partdesign
+
+    document, inspection, _, _, _, _, _, modeling, execution = _reload_handlers()
+    importlib.reload(partdesign)
+
+    doc = fc.ActiveDocument
+    doc.Label = "Renamed Course Doc"
+
+    # 1. resolve_doc and resolve_obj resolve by Label as well as internal Name
+    assert common.resolve_doc("Renamed Course Doc") is doc
+    pad = doc.addObject("PartDesign::Pad", "Pad")
+    pad.Label = "MainBlock"
+    pad.PropertiesList.extend(["Length", "Width", "Height"])
+    pad.Length = 10.0
+    pad.Width = 20.0
+    pad.Height = 30.0
+    assert common.resolve_obj(doc, "MainBlock") is pad
+
+    # 2. Pre-flight rejects unclosed OpenVertices sketch BEFORE creating a Pad feature
+    body = doc.addObject("PartDesign::Body", "BodyPreflight")
+    body.Origin = types.SimpleNamespace(OriginFeatures=[], getObject=lambda n: None)
+    sk = doc.addObject("Sketcher::SketchObject", "OpenSketch")
+    sk.Geometry = [types.SimpleNamespace(Construction=False)]
+    sk.OpenVertices = [FakeVector(0.0, 0.0, 0.0)]
+    body.Group = [sk]
+    before_count = len(doc.Objects)
+    with pytest.raises(ValueError, match="open vertex"):
+        modeling.pad_sketch("OpenSketch", length=10.0)
+    assert len(doc.Objects) == before_count
+
+    # 3. execute_script surfaces new broken objects without hiding them behind success=True
+    broken = doc.addObject("PartDesign::Fillet", "BrokenAfter")
+    script_res = execution.execute_script(
+        "doc.getObject('BrokenAfter')._valid = False\ndoc.getObject('BrokenAfter').State = ['Invalid']",
+        doc_name="Renamed Course Doc",
+    )
+    assert script_res["success"] is True
+    assert script_res["has_errors"] is True
+    assert script_res["new_errors"][0]["object"] == "BrokenAfter"
+
+    # 4. Payload truncation caps on inspect_object & get_document_graph
+    insp = inspection.inspect_object("MainBlock", doc_name="Renamed Course Doc", max_properties=2)
+    assert insp["properties_truncated"] is True
+    assert len(insp["properties"]) == 2
+
+    graph = document.get_document_graph(doc_name="Renamed Course Doc", max_objects=2)
+    assert graph["objects_truncated"] is True
+    assert len(graph["objects"]) == 2

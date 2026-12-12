@@ -20,17 +20,44 @@ except ImportError:
 
 
 def resolve_doc(doc_name: str = "") -> Any:
-    """Return the requested FreeCAD document, or ActiveDocument when `doc_name` is empty."""
+    """Return the requested FreeCAD document by Name or unique Label, or ActiveDocument when empty."""
     if doc_name:
         doc = FreeCAD.getDocument(doc_name)
-        if doc is None:
-            raise ValueError(f"Document not found: {doc_name}")
-        return doc
+        if doc is not None:
+            return doc
+        if hasattr(FreeCAD, "listDocuments"):
+            docs = list((FreeCAD.listDocuments() or {}).values())
+            matches = [d for d in docs if getattr(d, "Label", None) == doc_name]
+            if len(matches) == 1:
+                return matches[0]
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Multiple documents share label '{doc_name}': {[d.Name for d in matches]}. Use internal Name."
+                )
+        raise ValueError(f"Document not found: {doc_name}")
 
     doc = FreeCAD.ActiveDocument
     if doc is None:
         raise ValueError("No active document is open in FreeCAD")
     return doc
+
+
+def resolve_obj(doc: Any, name_or_label: str, label: str = "Object") -> Any:
+    """Resolve an object inside `doc` by internal Name first, then unique display Label."""
+    target = (name_or_label or "").strip()
+    if not target:
+        raise ValueError(f"{label} name cannot be empty")
+    obj = doc.getObject(target)
+    if obj is not None:
+        return obj
+    matches = [o for o in (getattr(doc, "Objects", []) or []) if getattr(o, "Label", None) == target]
+    if len(matches) == 1:
+        return matches[0]
+    if len(matches) > 1:
+        raise ValueError(
+            f"Multiple objects share label '{target}': {[o.Name for o in matches]}. Use internal Name."
+        )
+    raise ValueError(f"{label} not found: {target}")
 
 
 def require_gui() -> Any:
@@ -322,22 +349,45 @@ def find_parent_body(doc: Any, obj: Any) -> Any:
     return None
 
 
+_ORIGIN_ROLE_ALIASES = {
+    "xy": "XY_Plane",
+    "xy_plane": "XY_Plane",
+    "xy plane": "XY_Plane",
+    "xz": "XZ_Plane",
+    "xz_plane": "XZ_Plane",
+    "xz plane": "XZ_Plane",
+    "yz": "YZ_Plane",
+    "yz_plane": "YZ_Plane",
+    "yz plane": "YZ_Plane",
+    "x": "X_Axis",
+    "x_axis": "X_Axis",
+    "x axis": "X_Axis",
+    "y": "Y_Axis",
+    "y_axis": "Y_Axis",
+    "y axis": "Y_Axis",
+    "z": "Z_Axis",
+    "z_axis": "Z_Axis",
+    "z axis": "Z_Axis",
+}
+
+
 def resolve_origin_feature(body: Any, role_name: str) -> Any:
-    """Look up an Origin axis or plane by Role (multi-body safe in FreeCAD 1.x).
+    """Look up an Origin axis or plane by Role (multi-body and shorthand-alias safe in FreeCAD 1.x).
 
     When a document has more than one Body, FreeCAD names the second Body's
     Origin features ``XY_Plane001``, ``X_Axis001``, etc., while keeping their
     ``Role`` property as ``XY_Plane`` / ``X_Axis``. Searching by ``Role`` first
     avoids ``getObject('XY_Plane') -> None`` bugs on secondary Bodies.
     """
+    canonical = _ORIGIN_ROLE_ALIASES.get((role_name or "").strip().lower(), role_name)
     origin = getattr(body, "Origin", None)
     if origin is None:
         return None
     for feat in getattr(origin, "OriginFeatures", []) or []:
-        if getattr(feat, "Role", "") == role_name or getattr(feat, "Name", "") == role_name:
+        if getattr(feat, "Role", "") == canonical or getattr(feat, "Name", "") == canonical:
             return feat
     if hasattr(origin, "getObject"):
-        return origin.getObject(role_name)
+        return origin.getObject(canonical)
     return None
 
 

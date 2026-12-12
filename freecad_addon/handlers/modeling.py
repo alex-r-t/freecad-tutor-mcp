@@ -15,8 +15,10 @@ from typing import Any
 import FreeCAD
 
 from handlers.common import (
+    _ORIGIN_ROLE_ALIASES,
     find_parent_body,
     resolve_doc,
+    resolve_obj,
     resolve_origin_feature,
     safe_error_description,
     safe_is_valid,
@@ -101,23 +103,23 @@ def create_sketch(
     sketch_name = name or "Sketch"
 
     with undo_transaction(doc, "Create Sketch"):
+        canonical_plane = _ORIGIN_ROLE_ALIASES.get(plane.strip().lower(), plane)
         if body_name:
-            body = doc.getObject(body_name)
-            if body is None:
-                raise ValueError(f"Body not found: {body_name}")
+            body = resolve_obj(doc, body_name, label="Body")
             sketch = body.newObject("Sketcher::SketchObject", sketch_name)
-            if plane in ("XY_Plane", "XZ_Plane", "YZ_Plane"):
-                plane_obj = resolve_origin_feature(body, plane)
+            if canonical_plane in ("XY_Plane", "XZ_Plane", "YZ_Plane"):
+                plane_obj = resolve_origin_feature(body, canonical_plane)
                 set_attachment_support(sketch, plane_obj, "")
             elif plane.startswith("Face"):
                 set_attachment_support(sketch, body, plane)
-            elif doc.getObject(plane) is not None:
-                datum_target = doc.getObject(plane)
-                set_attachment_support(sketch, datum_target, "")
             else:
-                raise ValueError(
-                    f"Unsupported plane '{plane}'. Use XY_Plane, XZ_Plane, YZ_Plane, FaceN, or a DatumPlane name."
-                )
+                try:
+                    datum_target = resolve_obj(doc, plane, label="Attachment plane")
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Unsupported plane '{plane}'. Use XY_Plane, XZ_Plane, YZ_Plane, FaceN, or a DatumPlane name."
+                    ) from exc
+                set_attachment_support(sketch, datum_target, "")
         else:
             sketch = doc.addObject("Sketcher::SketchObject", sketch_name)
             rotations = {
@@ -125,11 +127,11 @@ def create_sketch(
                 "XZ_Plane": FreeCAD.Rotation(FreeCAD.Vector(1, 0, 0), -90),
                 "YZ_Plane": FreeCAD.Rotation(FreeCAD.Vector(0, 1, 0), 90),
             }
-            if plane not in rotations:
+            if canonical_plane not in rotations:
                 raise ValueError(
                     f"Standalone sketch plane must be XY_Plane, XZ_Plane, or YZ_Plane (got '{plane}')"
                 )
-            sketch.Placement = FreeCAD.Placement(FreeCAD.Vector(0, 0, 0), rotations[plane])
+            sketch.Placement = FreeCAD.Placement(FreeCAD.Vector(0, 0, 0), rotations[canonical_plane])
 
     return {
         "document": doc.Name,
@@ -555,9 +557,7 @@ def edit_sketch(
     import Sketcher
 
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None:
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
     if not hasattr(sketch, "ConstraintCount"):
         raise ValueError(f"Object '{sketch_name}' is not a Sketch")
 
@@ -750,6 +750,31 @@ def edit_sketch(
     }
 
 
+def _preflight_sketch_profile(sketch: Any, action_label: str) -> None:
+    """Catch empty or unclosed sketches before creating a broken Pad/Pocket feature."""
+    geos = list(getattr(sketch, "Geometry", []) or [])
+    if geos:
+        solid_geos = [g for g in geos if not getattr(g, "Construction", False)]
+        if not solid_geos:
+            raise ValueError(
+                f"Sketch '{sketch.Name}' only contains blue Construction geometry. "
+                "Add or toggle normal (white) closed geometry before running "
+                f"{action_label}."
+            )
+    elif getattr(sketch, "GeometryCount", None) == 0:
+        raise ValueError(
+            f"Sketch '{sketch.Name}' is empty (0 geometry elements). Draw a closed profile first."
+        )
+
+    open_verts = getattr(sketch, "OpenVertices", None) or []
+    if open_verts:
+        raise ValueError(
+            f"Sketch '{sketch.Name}' has {len(open_verts)} open vertex/vertices (unclosed contour) "
+            f"and cannot be used for {action_label}. Call `validate_sketch(sketch_name='{sketch.Name}', "
+            "auto_fix_coincident=True)` or close the loop first."
+        )
+
+
 def pad_sketch(
     sketch_name: str,
     length: float = 10.0,
@@ -760,12 +785,11 @@ def pad_sketch(
 ) -> dict[str, Any]:
     """Extrude a Sketch inside a PartDesign Body using Pad."""
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None:
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
     body = _find_parent_body(doc, sketch)
     if body is None:
         raise ValueError(f"Sketch '{sketch_name}' is not inside a PartDesign::Body")
+    _preflight_sketch_profile(sketch, "Pad")
 
     with undo_transaction(doc, f"Pad {sketch.Name}"):
         pad = body.newObject("PartDesign::Pad", name or "Pad")
@@ -793,12 +817,11 @@ def pocket_sketch(
 ) -> dict[str, Any]:
     """Cut material from a PartDesign Body using Pocket."""
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(sketch_name)
-    if sketch is None:
-        raise ValueError(f"Sketch not found: {sketch_name}")
+    sketch = resolve_obj(doc, sketch_name, label="Sketch")
     body = _find_parent_body(doc, sketch)
     if body is None:
         raise ValueError(f"Sketch '{sketch_name}' is not inside a PartDesign::Body")
+    _preflight_sketch_profile(sketch, "Pocket")
 
     with undo_transaction(doc, f"Pocket {sketch.Name}"):
         pocket = body.newObject("PartDesign::Pocket", name or "Pocket")
@@ -889,12 +912,8 @@ def boolean_operation(
         raise ValueError(f"Unsupported boolean operation '{operation}'. Use Fuse, Cut, or Common.")
 
     doc = resolve_doc(doc_name)
-    base_obj = doc.getObject(base_name)
-    tool_obj = doc.getObject(tool_name)
-    if base_obj is None:
-        raise ValueError(f"Base object not found: {base_name}")
-    if tool_obj is None:
-        raise ValueError(f"Tool object not found: {tool_name}")
+    base_obj = resolve_obj(doc, base_name, label="Base object")
+    tool_obj = resolve_obj(doc, tool_name, label="Tool object")
 
     with undo_transaction(doc, f"Boolean {operation}"):
         feat = doc.addObject(type_id, name or operation.capitalize())
@@ -940,9 +959,11 @@ def _edge_dressup(
     if not edges:
         raise ValueError("edges must be a non-empty list of edge names (e.g., ['Edge1'])")
     doc = resolve_doc(doc_name)
-    base = doc.getObject(object_name)
-    if base is None:
-        raise ValueError(f"Object not found: {object_name}")
+    base = resolve_obj(doc, object_name, label="Object")
+    edges = [
+        f"Edge{e.strip()}" if str(e).strip().isdigit() else str(e).strip().split(".")[-1]
+        for e in edges
+    ]
 
     body = _find_parent_body(doc, base)
     with undo_transaction(doc, f"{default_label} {base.Name}"):
@@ -1059,12 +1080,8 @@ def add_techdraw_view(
 ) -> dict[str, Any]:
     """Add an orthographic view or Projection Group of a 3D object to a TechDraw page."""
     doc = resolve_doc(doc_name)
-    page = doc.getObject(page_name)
-    if page is None:
-        raise ValueError(f"TechDraw page not found: {page_name}")
-    source = doc.getObject(object_name)
-    if source is None:
-        raise ValueError(f"Source object not found: {object_name}")
+    page = resolve_obj(doc, page_name, label="TechDraw page")
+    source = resolve_obj(doc, object_name, label="Source object")
 
     dir_map = {
         "Front": FreeCAD.Vector(0, -1, 0),

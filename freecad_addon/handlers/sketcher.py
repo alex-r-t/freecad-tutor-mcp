@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from handlers.common import check_tnp_attachment, resolve_doc, vec_to_list
+from handlers.common import check_tnp_attachment, resolve_doc, resolve_obj, vec_to_list
 
 
 def get_sketch_diagnostics(name: str, doc_name: str = "") -> dict[str, Any]:
@@ -13,9 +13,7 @@ def get_sketch_diagnostics(name: str, doc_name: str = "") -> dict[str, Any]:
     `sketch.Geometry`, and attaches beginner-friendly `tutor_hints`.
     """
     doc = resolve_doc(doc_name)
-    sketch = doc.getObject(name)
-    if sketch is None:
-        raise ValueError(f"Object not found: {name}")
+    sketch = resolve_obj(doc, name, label="Sketch")
     if not hasattr(sketch, "ConstraintCount"):
         raise ValueError(f"Object '{name}' is not a sketch (TypeId: {sketch.TypeId})")
 

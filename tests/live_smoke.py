@@ -194,6 +194,8 @@ def run_headless() -> None:
     utilities.create_std_part("Container", object_names=[u_body["name"], u_body2["name"]], doc_name=u_doc["name"])
     utilities.validate_sketch(u_sk["name"], doc_name=u_doc["name"])
     utilities.rename_object(u_pad["name"], "CylinderPad", doc_name=u_doc["name"])
+    # Lookup by renamed display Label works across inspection & utilities
+    assert inspection.analyze_shape("CylinderPad", doc_name=u_doc["name"])["is_valid"] is True
     utilities.delete_object(fil["name"], doc_name=u_doc["name"])
     part_ext = utilities.part_extrude(u_sk["name"], length_fwd=8.0, doc_name=u_doc["name"])
     utilities.set_placement(part_ext["name"], position=[25.0, 0.0, 0.0], doc_name=u_doc["name"])

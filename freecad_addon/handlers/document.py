@@ -9,6 +9,7 @@ from handlers.common import (
     check_tnp_attachment,
     get_ui_edit_state,
     resolve_doc,
+    resolve_obj,
     safe_error_description,
     safe_is_valid,
 )
@@ -104,6 +105,7 @@ def _get_active_body_name() -> str | None:
 def get_document_graph(
     doc_name: str = "",
     include_properties: bool = False,
+    max_objects: int = 200,
 ) -> dict[str, Any]:
     """Return a structured feature tree, dependencies, validity, Body tips, and TNP/UI hints.
 
@@ -115,8 +117,10 @@ def get_document_graph(
     graph: dict[str, Any] = {}
     tnp_warnings: list[dict[str, str]] = []
     body_tips: dict[str, str | None] = {}
+    all_objs = list(getattr(doc, "Objects", []) or [])
+    cap = max(1, int(max_objects))
 
-    for obj in doc.Objects:
+    for obj in all_objs[:cap]:
         props: dict[str, Any] = {}
         prop_names = (
             obj.PropertiesList
@@ -177,6 +181,8 @@ def get_document_graph(
         "body_tips": body_tips,
         "ui_state": get_ui_edit_state(),
         "tnp_warnings": tnp_warnings,
+        "object_count": len(all_objs),
+        "objects_truncated": len(all_objs) > cap,
         "objects": graph,
     }
 
@@ -316,12 +322,7 @@ def close_document(
 def _select_export_objects(doc: Any, object_names: list[str] | None) -> list[Any]:
     """Resolve explicit objects for export, or auto-pick top-level Bodies/solids."""
     if object_names:
-        objs = []
-        for obj_name in object_names:
-            obj = doc.getObject(obj_name)
-            if obj is None:
-                raise ValueError(f"Export object not found: {obj_name}")
-            objs.append(obj)
+        objs = [resolve_obj(doc, obj_name, label="Export object") for obj_name in object_names]
         return objs
 
     bodies = [

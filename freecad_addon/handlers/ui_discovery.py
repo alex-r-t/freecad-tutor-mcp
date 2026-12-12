@@ -4,7 +4,7 @@ from typing import Any
 
 import FreeCAD
 
-from handlers.common import get_ui_edit_state, require_gui, resolve_doc
+from handlers.common import get_ui_edit_state, require_gui, resolve_doc, resolve_obj
 
 
 # FreeCAD lazy-loads workbenches: commands like `PartDesign_Pad` or
@@ -313,15 +313,11 @@ def set_selection(
     for spec in names:
         if "." in spec:
             obj_name, sub_name = spec.split(".", 1)
-            obj = doc.getObject(obj_name)
-            if obj is None:
-                raise ValueError(f"Object not found: {obj_name}")
+            obj = resolve_obj(doc, obj_name, label="Object")
             gui.Selection.addSelection(doc.Name, obj.Name, sub_name)
             selected.append(f"{obj.Name}.{sub_name}")
         else:
-            obj = doc.getObject(spec)
-            if obj is None:
-                raise ValueError(f"Object not found: {spec}")
+            obj = resolve_obj(doc, spec, label="Object")
             gui.Selection.addSelection(obj)
             selected.append(obj.Name)
 
