@@ -38,11 +38,11 @@ You do **not** need Git, Python, or a GitHub account.
 3. Wait for the black window to finish. It handles everything automatically:
    * Installs the **FreeCADTutorMCP** add-on into your FreeCAD `Mod` folder.
    * Sets up a local Python environment inside this folder (and downloads `uv` / Python automatically if your PC doesn't have them).
-   * Backs up and updates your Claude Desktop config file (`%APPDATA%\Claude\claude_desktop_config.json`).
+   * Backs up and updates your Claude Desktop config file (automatically updating both standard `%APPDATA%\Claude\` and Microsoft Store / MSIX locations).
 
 ### Step 3: Restart FreeCAD and Claude Desktop
 1. **Open (or restart) FreeCAD.** The bridge starts quietly in the background on your PC (`127.0.0.1:9876`).
-2. **Restart Claude Desktop** (if it was already open, close it from the system tray and reopen it).
+2. **Fully quit and reopen Claude Desktop** (right-click the Claude icon in your Windows system tray near the clock → **Quit**, then open it again).
 
 ### Step 4: Set up the Tutor instructions *(Recommended)*
 1. In Claude Desktop, create a new **Project** (for example, `FreeCAD Course`).
@@ -74,7 +74,7 @@ Once both apps are open, try asking questions like:
 ## Full Tool List & Developer Details
 
 <details>
-<summary><strong>Click to expand: All 58 MCP tools (v0.2)</strong></summary>
+<summary><strong>Click to expand: All 79 MCP tools (v0.3)</strong></summary>
 
 ### Read, Diagnose & Understand
 * **Connection & History:** `get_rpc_status`, `get_console_output`, `get_recent_activity`, `explain_freecad_error`, `get_undo_redo_status`
@@ -87,14 +87,16 @@ Once both apps are open, try asking questions like:
 * `list_workbenches` / `get_selection`
 * `set_view` — Standard views (`Isometric`, `Top`, `Front`, `Right`, etc.) and zoom to selection
 * `get_view` — Capture the 3D viewport or the full FreeCAD window (including Task panels and dialogs)
+* `set_draw_style` / `isolate_objects` — Switch Draw Style (`Wireframe`, `Hidden line`, `Shaded`, `Flat Lines`, `As is`) or temporarily isolate specific objects to inspect interiors
 
 ### Edit, Practice & Export (asks permission first, `Ctrl+Z` undoable)
-* **Files:** `create_document` (defaults to `Tutor_Demo`), `save_document`, `open_document`, `close_document` (refuses to discard unsaved work unless told), `export_document` (STEP, STL, OBJ, 3MF)
+* **Files:** `create_document` (defaults to `Tutor_Demo`), `save_document`, `open_document`, `close_document` (safely protects modified docs while allowing clean closes of untouched imports), `export_document` (STEP, STL, OBJ, 3MF)
+* **Tree, Placement & Containers:** `delete_object`, `rename_object`, `duplicate_object`, `move_object_to_body`, `set_body_tip`, `reorder_feature`, `set_placement`, `create_std_part`
 * **UI & Undo:** `activate_workbench`, `set_selection`, `undo`, `redo`
-* **Sketcher:** `create_sketch`, `edit_sketch` (`auto_constrain`, lines, polylines, rectangles, circles, arcs, slots, polygons, fillets, construction geometry, external geometry, constraint editing/deletion)
-* **PartDesign:** `create_partdesign_body`, `pad_sketch`, `pocket_sketch`, `partdesign_thickness`, `partdesign_hole`, `partdesign_revolution`, `partdesign_groove`, `partdesign_loft`, `partdesign_sweep`, `partdesign_mirrored`, `partdesign_linear_pattern`, `partdesign_polar_pattern`, `partdesign_draft`, `create_datum_plane`
-* **Parameters & Appearance:** `create_varset`, `set_property` (dimensions and formula expressions), `set_appearance` (visibility, transparency, color)
-* **Part (CSG):** `create_part_primitive`, `boolean_operation` (`Fuse`, `Cut`, `Common`), `fillet_edges`, `chamfer_edges`
+* **Sketcher:** `create_sketch`, `edit_sketch` (`auto_constrain`, lines, polylines, rectangles, circles, arcs, slots, polygons, fillets, construction geometry, external geometry, validated constraint creation/editing/deletion), `map_sketch_to_face`, `validate_sketch`, `sketch_trim`
+* **PartDesign & Datums:** `create_partdesign_body`, `pad_sketch`, `pocket_sketch`, `partdesign_thickness`, `partdesign_hole`, `partdesign_revolution`, `partdesign_groove`, `partdesign_loft`, `partdesign_sweep`, `partdesign_mirrored`, `partdesign_linear_pattern`, `partdesign_polar_pattern`, `partdesign_draft`, `create_datum_plane`, `create_datum_line`, `create_datum_point`, `create_subshape_binder`
+* **Parameters & Appearance:** `create_varset`, `set_property` (dimensions, formula expressions, and downstream breakage checks), `set_appearance` (visibility, transparency, color)
+* **Part (CSG) & Repair:** `create_part_primitive`, `boolean_operation` (`Fuse`, `Cut`, `Common`), `fillet_edges`, `chamfer_edges`, `refine_shape`, `part_extrude`, `part_revolve`, `part_mirror`, `create_compound`
 * **TechDraw (2D Drawings):** `create_techdraw_page`, `add_techdraw_view`, `add_techdraw_dimension`, `add_techdraw_section`, `export_techdraw_page` (PDF / SVG)
 * **Escape Hatch:** `execute_script` (undo-transaction-wrapped Python)
 

@@ -8,9 +8,12 @@ import time
 from pathlib import Path
 
 import anyio
+import pytest
 from mcp import ClientSession
 from mcp.client.stdio import StdioServerParameters, stdio_client
+from mcp.server.mcpserver.exceptions import ToolError
 
+from freecad_tutor_mcp.bridge import BridgeError, RPCError
 from freecad_tutor_mcp.server import create_server
 from rpc_server import RPCServer
 
@@ -45,7 +48,7 @@ def test_tool_annotations_and_curated_surface():
     async def _inspect():
         tools = await mcp.list_tools()
         by_name = {t.name: t for t in tools}
-        assert len(tools) == 58
+        assert len(tools) == 79
 
         # Diagnostic & UI read tools must be read_only_hint=True
         for ro in (
@@ -69,6 +72,8 @@ def test_tool_annotations_and_curated_surface():
             "set_view",
             "get_view",
             "get_undo_redo_status",
+            "set_draw_style",
+            "isolate_objects",
         ):
             assert by_name[ro].annotations.read_only_hint is True, f"{ro} should be readOnly"
 
@@ -79,6 +84,25 @@ def test_tool_annotations_and_curated_surface():
             "open_document",
             "close_document",
             "export_document",
+            "delete_object",
+            "rename_object",
+            "duplicate_object",
+            "move_object_to_body",
+            "set_body_tip",
+            "reorder_feature",
+            "set_placement",
+            "create_datum_line",
+            "create_datum_point",
+            "create_subshape_binder",
+            "create_std_part",
+            "refine_shape",
+            "part_extrude",
+            "part_revolve",
+            "part_mirror",
+            "create_compound",
+            "map_sketch_to_face",
+            "validate_sketch",
+            "sketch_trim",
             "create_part_primitive",
             "pad_sketch",
             "pocket_sketch",
@@ -192,7 +216,7 @@ def test_stdio_entrypoint_end_to_end():
                 assert init_res.server_info.name == "freecad-tutor"
 
                 listed = await session.list_tools()
-                assert len(listed.tools) == 58
+                assert len(listed.tools) == 79
 
                 status_res = await session.call_tool("get_rpc_status", {})
                 status_payload = json.loads(status_res.content[0].text)
@@ -231,3 +255,33 @@ def test_every_mcp_tool_has_addon_handler(fake_freecad):
         assert missing == [], f"MCP tools missing from _build_handler_map(): {missing}"
 
     anyio.run(_check)
+
+
+def test_tool_errors_surface_detailed_messages():
+    """Verify MCP SDK 2.x returns detailed ToolError messages instead of bare 'Error executing tool'."""
+
+    class _ErrorBridge:
+        version_warning = None
+
+        def call(self, method: str, params: dict | None = None):
+            if method == "close_document":
+                raise RPCError(
+                    -32000,
+                    "Document 'Course' has unsaved changes.\nTraceback (most recent call last):\n  File 'x.py'",
+                )
+            raise BridgeError("Cannot connect to FreeCAD Tutor MCP at 127.0.0.1:9876.")
+
+    mcp = create_server(bridge=_ErrorBridge())
+
+    async def _run():
+        with pytest.raises(ToolError) as rpc_exc:
+            await mcp.call_tool("close_document", {})
+        msg = str(rpc_exc.value)
+        assert "has unsaved changes" in msg
+        assert "Traceback" not in msg
+
+        with pytest.raises(ToolError) as bridge_exc:
+            await mcp.call_tool("get_rpc_status", {})
+        assert "Cannot connect to FreeCAD Tutor MCP" in str(bridge_exc.value)
+
+    anyio.run(_run)

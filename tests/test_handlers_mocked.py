@@ -2,6 +2,7 @@
 
 import importlib
 import math
+import sys
 import types
 
 import pytest
@@ -1043,3 +1044,213 @@ def test_activity_tracker_and_task_panel_scraping(fake_freecad, monkeypatch: pyt
     assert ui_state["task_panel"]["buttons"][0]["text"] == "OK"
     assert ui_state["task_panel"]["controls"][1]["value"] == 12.5
     assert ui_state["task_panel"]["controls"][2]["checked"] is True
+
+
+def test_v03_constraint_validation_close_step_downstream_and_utilities(fake_freecad, tmp_path, monkeypatch: pytest.MonkeyPatch):
+    fc, gui = fake_freecad
+    from handlers import common, partdesign, utilities
+
+    document, _, _, _, _, _, _, modeling, _ = _reload_handlers()
+    importlib.reload(partdesign)
+    importlib.reload(utilities)
+
+    class _FakeCircle:
+        def __init__(self, center, normal, radius):
+            self.Center = center
+            self.Radius = radius
+
+    class _FakeConstraint:
+        def __init__(self, *args):
+            self.Type = args[0]
+            self.Name = ""
+            self.First = args[1] if len(args) > 1 else -1
+            self.Value = args[-1] if len(args) > 2 else 0.0
+
+    fake_part = types.ModuleType("Part")
+    fake_part.Circle = _FakeCircle
+    fake_part.insert = lambda path, doc_name: fc.getDocument(doc_name).addObject("Part::Feature", "ImportedShape")
+    fake_import = types.ModuleType("Import")
+    fake_import.insert = lambda path, doc_name: fc.getDocument(doc_name).addObject("Part::Feature", "ImportedShape")
+    fake_sketcher = types.ModuleType("Sketcher")
+    fake_sketcher.Constraint = _FakeConstraint
+    fake_partdesign = types.ModuleType("PartDesign")
+    monkeypatch.setitem(sys.modules, "Part", fake_part)
+    monkeypatch.setitem(sys.modules, "Import", fake_import)
+    monkeypatch.setitem(sys.modules, "Sketcher", fake_sketcher)
+    monkeypatch.setitem(sys.modules, "PartDesign", fake_partdesign)
+
+    # 1. edit_sketch accepts "geometry" alias and rejects missing/float geometry indices cleanly
+    doc = fc.ActiveDocument
+    sk = doc.addObject("Sketcher::SketchObject", "ValSketch")
+    sk.Geometry = []
+    sk.Constraints = []
+    sk.GeometryCount = 0
+    sk.ConstraintCount = 0
+    sk.addGeometry = lambda g, c=False: (sk.Geometry.append(g), setattr(sk, "GeometryCount", len(sk.Geometry))) and len(sk.Geometry) - 1
+    sk.addConstraint = lambda c: (sk.Constraints.append(c), setattr(sk, "ConstraintCount", len(sk.Constraints))) and len(sk.Constraints) - 1
+    sk.DoF = 1
+    sk.FullyConstrained = False
+
+    # Alias "geometry": 0 -> works without crashing
+    res = modeling.edit_sketch(
+        "ValSketch",
+        geometries=[{"type": "circle", "center": [0, 0], "radius": 5.0}],
+        constraints=[{"type": "Diameter", "geometry": 0, "value": 6.0}],
+        doc_name=doc.Name,
+    )
+    assert len(res["added_constraint_indices"]) == 1
+
+    # Missing geometry index must raise ValueError BEFORE touching Sketcher.Constraint
+    with pytest.raises(ValueError, match="requires integer 'first'"):
+        modeling.edit_sketch(
+            "ValSketch",
+            constraints=[{"type": "Diameter", "value": 6.0}],
+            doc_name=doc.Name,
+        )
+
+    # Bool or out-of-range index rejected
+    with pytest.raises(ValueError, match="out of range"):
+        modeling.edit_sketch(
+            "ValSketch",
+            constraints=[{"type": "Horizontal", "first": 99}],
+            doc_name=doc.Name,
+        )
+
+    # 2. Error KB contextual match for Thickness on generic BRep_API error
+    fake_thick = FakeObject("Thickness", "PartDesign::Thickness", valid=False)
+    fake_thick._error_desc = "BRep_API: command not done"
+    with pytest.raises(RuntimeError, match="shell/hollow"):
+        common.verify_object_valid(fake_thick, "Thickness")
+
+    # 3. close_document handles untouched transient STEP imports vs dirty docs
+    monkeypatch.setattr(fc, "closeDocument", lambda name: fc.listDocuments().pop(name, None), raising=False)
+    step_file = tmp_path / "demo.step"
+    step_file.write_text("ISO-10303-21;", encoding="utf-8")
+    imported = document.open_document(str(step_file))
+    imp_doc = fc.getDocument(imported["name"])
+    imp_doc.FileName = ""
+    imp_doc._saved = False  # Matches FreeCAD's actual behavior after Part/Import.insert
+    closed = document.close_document(doc_name=imported["name"])
+    assert closed["closed"] is True
+
+    # If modified after import, close_document without discard_unsaved must refuse cleanly
+    imported2 = document.open_document(str(step_file))
+    imp_doc2 = fc.getDocument(imported2["name"])
+    imp_doc2.FileName = ""
+    imp_doc2._saved = False
+    document.mark_doc_dirty(imp_doc2.Name)
+    with pytest.raises(RuntimeError, match="unsaved changes"):
+        document.close_document(doc_name=imp_doc2.Name)
+    document.close_document(doc_name=imp_doc2.Name, discard_unsaved=True)
+
+    # 4. set_property detects downstream broken features immediately
+    pad = doc.addObject("PartDesign::Pad", "Pad")
+    pad.PropertiesList.append("Length")
+    pad.Length = 10.0
+    fillet = doc.addObject("PartDesign::Fillet", "Fillet")
+    orig_recompute = doc.recompute
+
+    def _break_fillet():
+        orig_recompute()
+        fillet._valid = False
+        fillet.State = ["Invalid"]
+        fillet._error_desc = "Fillet not possible on selected shapes"
+
+    doc.recompute = _break_fillet
+    prop_res = partdesign.set_property("Pad", "Length", value=25.0, doc_name=doc.Name)
+    assert prop_res["has_downstream_errors"] is True
+    assert prop_res["downstream_errors"][0]["object"] == "Fillet"
+    assert prop_res["downstream_errors"][0]["error_explanation"]["code"] == "FILLET_CHAMFER_FAILED"
+    doc.recompute = orig_recompute
+
+    # 5. Utilities smoke checks (Tree, Body, Placement, Datums, Part CSG, Sketcher, View)
+    body = doc.addObject("PartDesign::Body", "BodyMain")
+    body.Group = [pad, fillet]
+    body.Tip = fillet
+    body.Origin = types.SimpleNamespace(
+        Name="Origin",
+        TypeId="App::Origin",
+        OriginFeatures=[
+            FakeObject("XY_Plane", "App::Plane"),
+            FakeObject("Z_Axis", "App::Line"),
+        ],
+    )
+    pad.Placement = fc.Placement(FakeVector(0, 0, 0), fc.Rotation())
+    body.Origin.OriginFeatures[0].Role = "XY_Plane"
+    body.Origin.OriginFeatures[1].Role = "Z_Axis"
+    body.addObject = lambda o: body.Group.append(o)
+    body.removeObject = lambda o: body.Group.remove(o)
+
+    def _body_new(tid, name):
+        o = FakeObject(name, tid)
+        o.AttachmentOffset = None
+        doc.Objects.append(o)
+        body.Group.append(o)
+        return o
+
+    body.newObject = _body_new
+
+    utilities.rename_object("Pad", "BasePad", doc_name=doc.Name)
+    assert pad.Label == "BasePad"
+
+    doc.copyObject = lambda obj, deep=False: doc.addObject(obj.TypeId, f"{obj.Name}_Copy")
+    dup = utilities.duplicate_object("Pad", doc_name=doc.Name)
+    assert dup["name"] == "Pad_Copy"
+
+    moved = utilities.move_object_to_body("ValSketch", "BodyMain", doc_name=doc.Name)
+    assert moved["moved"] is True
+
+    tip_res = utilities.set_body_tip("BodyMain", "Pad", doc_name=doc.Name)
+    assert tip_res["tip"] == "Pad"
+
+    reordered = utilities.reorder_feature("Fillet", after_feature="", body_name="BodyMain", doc_name=doc.Name)
+    assert reordered["order"][0] == "Fillet"
+
+    placed = utilities.set_placement("Pad", position=[10, 20, 5], rotation_euler_deg=[0, 0, 90], doc_name=doc.Name)
+    assert placed["position"] == [10.0, 20.0, 5.0]
+
+    dl = utilities.create_datum_line("BodyMain", doc_name=doc.Name)
+    dp = utilities.create_datum_point("BodyMain", doc_name=doc.Name)
+    sb = utilities.create_subshape_binder("BodyMain", ["Pad"], doc_name=doc.Name)
+    grp = utilities.create_std_part("SubAssembly", object_names=["BodyMain"], doc_name=doc.Name)
+    assert dl["type_id"] == "PartDesign::Line"
+    assert dp["type_id"] == "PartDesign::Point"
+    assert sb["sources"] == ["Pad"]
+    assert grp["objects"] == ["BodyMain"]
+
+    refined = utilities.refine_shape("Pad", doc_name=doc.Name)
+    ext = utilities.part_extrude("ValSketch", length_fwd=12.0, doc_name=doc.Name)
+    rev = utilities.part_revolve("ValSketch", angle=180.0, doc_name=doc.Name)
+    mir = utilities.part_mirror("Pad", normal=[1, 0, 0], doc_name=doc.Name)
+    comp = utilities.create_compound(["Pad", refined["name"]], doc_name=doc.Name)
+    assert ext["length_fwd"] == 12.0 and rev["angle"] == 180.0
+    assert mir["source"] == "Pad" and len(comp["links"]) == 2
+
+    sk.trim = lambda idx, v: True
+    sk.detectMissingPointOnPointConstraints = lambda tol=1e-4: 1 if not getattr(sk, "_healed", False) else 0
+    sk.makeMissingPointOnPointCoincident = lambda solve=False: setattr(sk, "_healed", True)
+    mapped = utilities.map_sketch_to_face("ValSketch", "XY_Plane", doc_name=doc.Name)
+    assert mapped["support"] == "XY_Plane"
+    val_sk = utilities.validate_sketch("ValSketch", auto_fix_coincident=True, doc_name=doc.Name)
+    assert val_sk["auto_fixed"] is True and val_sk["missing_coincidents_after"] == 0
+    trimmed = utilities.sketch_trim("ValSketch", 0, [5.0, 0.0], doc_name=doc.Name)
+    assert trimmed["trimmed_index"] == 0
+
+    # View utilities + safe delete with dependents
+    gui.runCommand = lambda cmd, idx=0: None
+    ds = utilities.set_draw_style("Wireframe", doc_name=doc.Name)
+    assert ds["draw_style"] == "Wireframe"
+
+    pad.ViewObject = types.SimpleNamespace(Visibility=True, DisplayMode="Flat Lines")
+    fillet.ViewObject = types.SimpleNamespace(Visibility=True, DisplayMode="Flat Lines")
+    iso = utilities.isolate_objects(["Pad"], doc_name=doc.Name)
+    assert "Pad" in iso["visible"] and "Fillet" in iso["hidden"]
+
+    # Leaf object deletes cleanly; object with downstream dependent refuses unless force=True
+    doc.removeObject = lambda name: doc.Objects.remove(doc.getObject(name))
+    fillet.InList = [body]
+    pad.InList = [body, fillet]
+    with pytest.raises(RuntimeError, match="downstream feature"):
+        utilities.delete_object("Pad", doc_name=doc.Name)
+    del_res = utilities.delete_object("Fillet", doc_name=doc.Name)
+    assert del_res["deleted"] is True

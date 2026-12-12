@@ -11,10 +11,12 @@ from typing import Any
 import FreeCAD
 
 from handlers.common import (
+    collect_downstream_errors,
     find_parent_body,
     resolve_doc,
     resolve_origin_feature,
     set_attachment_support,
+    snapshot_invalid_objects,
     undo_transaction,
     verify_object_valid,
 )
@@ -656,6 +658,8 @@ def set_property(
     if obj is None:
         raise ValueError(f"Object not found: {object_name}")
 
+    before_invalid = snapshot_invalid_objects(doc)
+
     with undo_transaction(doc, f"Set {obj.Name}.{property_name}"):
         if property_name not in getattr(obj, "PropertiesList", []):
             if obj.TypeId == "App::VarSet" and hasattr(obj, "addProperty"):
@@ -681,14 +685,24 @@ def set_property(
         doc.recompute()
         verify_object_valid(obj, f"set_property({obj.Name}.{property_name})")
 
+    downstream_errors = collect_downstream_errors(doc, before_invalid, edited_name=obj.Name)
     new_val = getattr(obj, property_name, None)
-    return {
+    result: dict[str, Any] = {
         "document": doc.Name,
         "object": obj.Name,
         "property": property_name,
         "value": sanitize_json(new_val),
         "expression": expression or None,
+        "has_downstream_errors": bool(downstream_errors),
+        "downstream_errors": downstream_errors,
     }
+    if downstream_errors:
+        names = ", ".join(e["object"] for e in downstream_errors)
+        result["warning"] = (
+            f"'{obj.Name}' updated, but downstream feature(s) failed to recompute: {names}. "
+            "Check downstream_errors for likely causes (such as TNP edge/face renumbering)."
+        )
+    return result
 
 
 def set_appearance(

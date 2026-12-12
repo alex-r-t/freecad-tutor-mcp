@@ -300,6 +300,12 @@ def undo_transaction(doc: Any, label: str, *, allow_during_dialog: bool = False)
         yield
         doc.recompute()
         doc.commitTransaction()
+        try:
+            from handlers.document import mark_doc_dirty
+
+            mark_doc_dirty(getattr(doc, "Name", None))
+        except Exception:
+            pass
     except Exception:
         try:
             doc.abortTransaction()
@@ -345,6 +351,16 @@ def set_attachment_support(obj: Any, target: Any, sub: str = "", map_mode: str =
         obj.MapMode = map_mode
 
 
+def _explain_with_context(detail: str, action_label: str = "") -> dict[str, Any]:
+    """Run error_kb lookup on `detail`, falling back to `action_label + detail` for generic OCC errors."""
+    explanation = explain_freecad_error(detail)
+    if action_label and (not explanation.get("matched") or explanation.get("code") == "BREP_API_GENERIC"):
+        contextual = explain_freecad_error(f"{action_label}: {detail}")
+        if contextual.get("matched") and contextual.get("code") != "BREP_API_GENERIC":
+            return contextual
+    return explanation
+
+
 def verify_object_valid(obj: Any, action_label: str) -> None:
     """Confirm a created/edited feature recomputed cleanly; raise to trigger rollback if invalid."""
     state = list(obj.State) if hasattr(obj, "State") else []
@@ -352,8 +368,38 @@ def verify_object_valid(obj: Any, action_label: str) -> None:
     err_desc = safe_error_description(obj)
     if valid is False or "Invalid" in state or "Error" in state:
         detail = err_desc or f"state={state}"
-        explanation = explain_freecad_error(detail)
+        explanation = _explain_with_context(detail, action_label=action_label)
         hint = f" Tutor hint: {explanation['summary']}" if explanation.get("matched") else ""
+        if explanation.get("how_to_fix"):
+            hint += f" Fix: {explanation['how_to_fix'][0]}"
         raise RuntimeError(
             f"{action_label} produced an invalid feature '{obj.Name}' ({detail}); rolled back.{hint}"
         )
+
+
+def snapshot_invalid_objects(doc: Any) -> set[str]:
+    """Capture names of objects currently in Invalid/Error state before an edit."""
+    invalid: set[str] = set()
+    for candidate in getattr(doc, "Objects", []) or []:
+        state = list(candidate.State) if hasattr(candidate, "State") else []
+        if safe_is_valid(candidate) is False or "Invalid" in state or "Error" in state:
+            invalid.add(candidate.Name)
+    return invalid
+
+
+def collect_downstream_errors(doc: Any, previously_invalid: set[str], edited_name: str = "") -> list[dict[str, Any]]:
+    """Return newly invalid objects in `doc` after a parametric edit + recompute."""
+    issues: list[dict[str, Any]] = []
+    for candidate in getattr(doc, "Objects", []) or []:
+        if candidate.Name == edited_name or candidate.Name in previously_invalid:
+            continue
+        state = list(candidate.State) if hasattr(candidate, "State") else []
+        if safe_is_valid(candidate) is False or "Invalid" in state or "Error" in state:
+            err_desc = safe_error_description(candidate) or f"state={state}"
+            issues.append({
+                "object": candidate.Name,
+                "type_id": getattr(candidate, "TypeId", None),
+                "error_description": err_desc,
+                "error_explanation": _explain_with_context(err_desc, action_label=candidate.Name),
+            })
+    return issues

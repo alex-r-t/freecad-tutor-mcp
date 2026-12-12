@@ -231,6 +231,151 @@ def _apply_auto_coincident(
     return added
 
 
+def _require_int_index(val: Any, field_name: str, geo_count: int | None) -> int:
+    """Validate that a sketch geometry/point index is a strict int (never bool/float/None) and in bounds."""
+    if isinstance(val, bool) or not isinstance(val, int):
+        raise ValueError(
+            f"Sketch constraint field '{field_name}' must be an integer geometry index, got {val!r}."
+        )
+    if geo_count is not None and val >= geo_count:
+        raise ValueError(
+            f"Sketch constraint index '{field_name}={val}' is out of range (GeometryCount={geo_count})."
+        )
+    return val
+
+
+_UNARY_NO_VAL = frozenset({"Horizontal", "Vertical", "Block"})
+_UNARY_VAL = frozenset({"Radius", "Diameter", "Weight"})
+_BINARY_GEO = frozenset({"Tangent", "Parallel", "Perpendicular", "Equal"})
+
+
+def _build_sketcher_constraint(Sketcher: Any, sketch: Any, con_spec: dict[str, Any]) -> Any:
+    """Normalize and strictly validate constraint specs before invoking FreeCAD's C++ bindings.
+
+    Important: FreeCAD's C++ ConstraintPy::PyInit can segfault if given mismatched
+    argument types (e.g. a float diameter where an integer geometry index is expected).
+    """
+    if not isinstance(con_spec, dict) or not con_spec.get("type"):
+        raise ValueError("Each constraint dict must specify a non-empty 'type' string.")
+
+    ctype = str(con_spec["type"]).strip()
+    geo_list = getattr(sketch, "Geometry", None)
+    geo_count = len(geo_list) if geo_list is not None else getattr(sketch, "GeometryCount", None)
+
+    # Support intuitive aliases models sometimes guess (e.g. "geometry" -> "first").
+    first = con_spec.get("first")
+    if first is None:
+        first = con_spec.get("geometry")
+    if first is None:
+        first = con_spec.get("geo")
+    first_pos = con_spec.get("first_pos")
+    if first_pos is None:
+        first_pos = con_spec.get("point1", con_spec.get("point", con_spec.get("pos")))
+    second = con_spec.get("second")
+    if second is None:
+        second = con_spec.get("geometry2", con_spec.get("geo2"))
+    second_pos = con_spec.get("second_pos")
+    if second_pos is None:
+        second_pos = con_spec.get("point2")
+    third = con_spec.get("third")
+    if third is None:
+        third = con_spec.get("geometry3", con_spec.get("geo3"))
+    third_pos = con_spec.get("third_pos")
+    if third_pos is None:
+        third_pos = con_spec.get("point3")
+
+    has_value = con_spec.get("value") is not None and not isinstance(con_spec.get("value"), bool)
+
+    if ctype in _UNARY_NO_VAL:
+        g1 = _require_int_index(first, "first", geo_count)
+        return Sketcher.Constraint(ctype, g1)
+
+    if ctype in _UNARY_VAL:
+        if first is None or not has_value:
+            raise ValueError(
+                f"Constraint '{ctype}' requires integer 'first' (geometry index) and numeric 'value' "
+                f"(example: {{\"type\": \"{ctype}\", \"first\": 0, \"value\": 6.0}}). Got {con_spec!r}"
+            )
+        g1 = _require_int_index(first, "first", geo_count)
+        val = float(con_spec["value"])
+        return Sketcher.Constraint(ctype, g1, val)
+
+    if ctype == "Coincident":
+        if None in (first, first_pos, second, second_pos):
+            raise ValueError(
+                "Constraint 'Coincident' requires 'first', 'first_pos', 'second', 'second_pos' integers."
+            )
+        return Sketcher.Constraint(
+            ctype,
+            _require_int_index(first, "first", geo_count),
+            _require_int_index(first_pos, "first_pos", None),
+            _require_int_index(second, "second", geo_count),
+            _require_int_index(second_pos, "second_pos", None),
+        )
+
+    if ctype == "Lock":
+        if first is None or first_pos is None:
+            raise ValueError("Constraint 'Lock' requires integer 'first' and 'first_pos'.")
+        return Sketcher.Constraint(
+            ctype,
+            _require_int_index(first, "first", geo_count),
+            _require_int_index(first_pos, "first_pos", None),
+        )
+
+    if ctype == "PointOnObject":
+        if first is None or first_pos is None or second is None:
+            raise ValueError("Constraint 'PointOnObject' requires integer 'first', 'first_pos', 'second'.")
+        return Sketcher.Constraint(
+            ctype,
+            _require_int_index(first, "first", geo_count),
+            _require_int_index(first_pos, "first_pos", None),
+            _require_int_index(second, "second", geo_count),
+        )
+
+    if ctype in _BINARY_GEO:
+        if first is None or second is None:
+            raise ValueError(f"Constraint '{ctype}' requires integer 'first' and 'second' geometry indices.")
+        g1 = _require_int_index(first, "first", geo_count)
+        g2 = _require_int_index(second, "second", geo_count)
+        if first_pos is not None and second_pos is not None:
+            return Sketcher.Constraint(
+                ctype,
+                g1,
+                _require_int_index(first_pos, "first_pos", None),
+                g2,
+                _require_int_index(second_pos, "second_pos", None),
+            )
+        if first_pos is not None:
+            return Sketcher.Constraint(ctype, g1, _require_int_index(first_pos, "first_pos", None), g2)
+        return Sketcher.Constraint(ctype, g1, g2)
+
+    # Distance / DistanceX / DistanceY / Angle / Symmetric / SnellsLaw / other valid signatures
+    args: list[Any] = [ctype]
+    if first is None:
+        raise ValueError(f"Constraint '{ctype}' requires at least integer 'first' geometry index.")
+    args.append(_require_int_index(first, "first", geo_count))
+    if first_pos is not None:
+        args.append(_require_int_index(first_pos, "first_pos", None))
+    if second is not None:
+        args.append(_require_int_index(second, "second", geo_count))
+    if second_pos is not None:
+        args.append(_require_int_index(second_pos, "second_pos", None))
+    if third is not None:
+        args.append(_require_int_index(third, "third", geo_count))
+    if third_pos is not None:
+        args.append(_require_int_index(third_pos, "third_pos", None))
+
+    if has_value:
+        val = float(con_spec["value"])
+        if ctype == "Angle" and not con_spec.get("is_radians", False):
+            val = math.radians(val)
+        args.append(val)
+    elif ctype in ("Distance", "DistanceX", "DistanceY", "Angle"):
+        raise ValueError(f"Dimensional constraint '{ctype}' requires a numeric 'value'.")
+
+    return Sketcher.Constraint(*args)
+
+
 def _resolve_constraint_index(sketch: Any, spec: dict[str, Any]) -> int:
     """Resolve a constraint index from either explicit 'index' or constraint 'name'."""
     if spec.get("index") is not None:
@@ -557,19 +702,10 @@ def edit_sketch(
             radius = float(fillet_spec["radius"])
             sketch.fillet(g1, g2, pt1, pt2, radius)
 
-        # 6. Add explicit new constraints
+        # 6. Add explicit new constraints (strictly validated before calling C++ bindings)
         for con_spec in constraints or []:
-            ctype = con_spec["type"]
-            args: list[Any] = [ctype]
-            for key in ("first", "first_pos", "second", "second_pos", "third", "third_pos"):
-                if key in con_spec and con_spec[key] is not None:
-                    args.append(con_spec[key])
-            if "value" in con_spec and con_spec["value"] is not None:
-                val = float(con_spec["value"])
-                if ctype == "Angle" and not con_spec.get("is_radians", False):
-                    val = math.radians(val)
-                args.append(val)
-            idx = sketch.addConstraint(Sketcher.Constraint(*args))
+            con_obj = _build_sketcher_constraint(Sketcher, sketch, con_spec)
+            idx = sketch.addConstraint(con_obj)
             if con_spec.get("name") and hasattr(sketch, "renameConstraint"):
                 sketch.renameConstraint(idx, str(con_spec["name"]))
             added_con.append(idx)

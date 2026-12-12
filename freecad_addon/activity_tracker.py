@@ -42,16 +42,23 @@ class _AppDocumentObserver:
         self._tracker.record("document_created", getattr(doc, "Name", None))
 
     def slotDeletedDocument(self, doc: Any) -> None:
-        self._tracker.record("document_closed", getattr(doc, "Name", None))
+        doc_name = getattr(doc, "Name", None)
+        self._mark_dirty(doc_name)
+        self._tracker.record("document_closed", doc_name)
 
     def slotUndoDocument(self, doc: Any) -> None:
-        self._tracker.record("document_undo", getattr(doc, "Name", None))
+        doc_name = getattr(doc, "Name", None)
+        self._mark_dirty(doc_name)
+        self._tracker.record("document_undo", doc_name)
 
     def slotRedoDocument(self, doc: Any) -> None:
-        self._tracker.record("document_redo", getattr(doc, "Name", None))
+        doc_name = getattr(doc, "Name", None)
+        self._mark_dirty(doc_name)
+        self._tracker.record("document_redo", doc_name)
 
     def slotCreatedObject(self, obj: Any) -> None:
         doc_name = getattr(getattr(obj, "Document", None), "Name", None)
+        self._mark_dirty(doc_name)
         self._tracker.record(
             "object_created",
             doc_name,
@@ -61,6 +68,7 @@ class _AppDocumentObserver:
 
     def slotDeletedObject(self, obj: Any) -> None:
         doc_name = getattr(getattr(obj, "Document", None), "Name", None)
+        self._mark_dirty(doc_name)
         self._tracker.record(
             "object_deleted",
             doc_name,
@@ -75,6 +83,7 @@ class _AppDocumentObserver:
         if prop == "Label" and getattr(obj, "Name", "") == getattr(obj, "Label", ""):
             return
         doc_name = getattr(getattr(obj, "Document", None), "Name", None)
+        self._mark_dirty(doc_name)
         self._tracker.record(
             "property_changed",
             doc_name,
@@ -82,6 +91,17 @@ class _AppDocumentObserver:
             detail=prop,
             coalesce_seconds=1.0,
         )
+
+    @staticmethod
+    def _mark_dirty(doc_name: str | None) -> None:
+        if not doc_name:
+            return
+        try:
+            from handlers.document import mark_doc_dirty
+
+            mark_doc_dirty(doc_name)
+        except Exception:
+            pass
 
 
 class _GuiDocumentObserver:

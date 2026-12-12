@@ -24,7 +24,7 @@ from json_utils import sanitize_json
 
 logger = logging.getLogger("freecad_tutor_mcp.rpc_server")
 
-PROTOCOL_VERSION = "0.2.0"
+PROTOCOL_VERSION = "0.3.0"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 9876
 MSG_DELIMITER = b"\n"

@@ -9,9 +9,10 @@ import sys
 from typing import Any
 
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ImageContent, TextContent, ToolAnnotations
 
-from freecad_tutor_mcp.bridge import FreeCADBridge
+from freecad_tutor_mcp.bridge import BridgeError, FreeCADBridge, RPCError
 from freecad_tutor_mcp.prompts import register_prompts
 from freecad_tutor_mcp.resources import register_resources
 
@@ -23,7 +24,7 @@ SERVER_INSTRUCTIONS = """You are connected to a live FreeCAD 1.0/1.1+ instance v
 
 Workflow rules:
 1. Inspect before acting: use `get_document_graph`, `get_sketch_diagnostics`, `get_selection`, `get_recent_activity`, and `get_console_output` to observe the student's real model state.
-2. Search for specialized tools before scripting: Claude Desktop may defer some tools behind tool search. Before falling back to `execute_script`, search for and load matching 1-to-1 tools (`partdesign_*`, `find_edges`, `find_faces`, `measure_distance`, `set_view`, `save_document`/`open_document`/`close_document`/`export_document`, `set_property`, `set_appearance`, `create_datum_plane`, `create_varset`, `add_techdraw_*`, `export_techdraw_page`, `explain_freecad_error`).
+2. Search for specialized tools before scripting: Claude Desktop may defer some tools behind tool search. Before falling back to `execute_script`, search for and load matching 1-to-1 tools (`partdesign_*`, `find_edges`, `find_faces`, `measure_distance`, `set_view`, `set_draw_style`, `isolate_objects`, `save_document`/`open_document`/`close_document`/`export_document`, `delete_object`/`rename_object`/`duplicate_object`, `move_object_to_body`/`set_body_tip`/`reorder_feature`, `set_placement`, `set_property`, `set_appearance`, `create_datum_*`, `create_subshape_binder`, `create_std_part`, `create_varset`, `refine_shape`, `part_extrude`/`part_revolve`/`part_mirror`/`create_compound`, `map_sketch_to_face`/`validate_sketch`/`sketch_trim`, `add_techdraw_*`, `export_techdraw_page`, `explain_freecad_error`).
 3. Never guess FreeCAD menu or toolbar locations: call `find_ui_command` to get exact live menu paths, shortcuts, and why a button might be greyed out, and use `highlight_ui_element` to put a temporary spotlight on the button, menu, or panel in the live FreeCAD window.
 4. Do not mutate the student's active coursework file unless explicitly asked; prefer `create_document(name="Tutor_Demo")` for demonstrations, and never discard unsaved changes without consent.
 5. All editing tools are wrapped in FreeCAD undo transactions (`Ctrl+Z` / `undo`)."""
@@ -45,13 +46,31 @@ SAFE_EDIT = ToolAnnotations(
 )
 
 
+def _format_tool_error(exc: Exception) -> str:
+    """Format RPC/Bridge errors cleanly while stripping raw Python traceback noise."""
+    msg = str(exc)
+    prefix = "FreeCAD RPC error "
+    if msg.startswith(prefix):
+        # RPCError format: "FreeCAD RPC error -32000: <message>\nTraceback (most recent call last):\n..."
+        idx = msg.find(": ")
+        if idx != -1:
+            msg = msg[idx + 2 :]
+    tb_marker = "\nTraceback (most recent call last):"
+    if tb_marker in msg:
+        msg = msg.split(tb_marker, 1)[0].strip()
+    return msg or type(exc).__name__
+
+
 def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
     """Create and configure the MCPServer (accepts an injectable bridge for tests)."""
     active_bridge = bridge or FreeCADBridge()
     mcp = MCPServer("freecad-tutor", instructions=SERVER_INSTRUCTIONS)
 
     def _call(method: str, params: dict[str, Any] | None = None) -> Any:
-        result = active_bridge.call(method, params)
+        try:
+            result = active_bridge.call(method, params)
+        except (RPCError, BridgeError, ValueError, RuntimeError, FileNotFoundError, TypeError, OSError) as exc:
+            raise ToolError(_format_tool_error(exc)) from exc
         if active_bridge.version_warning and isinstance(result, dict):
             result.setdefault("_version_warning", active_bridge.version_warning)
         return result
@@ -61,7 +80,10 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
     @mcp.tool(annotations=READ_ONLY)
     def get_rpc_status() -> dict[str, Any]:
         """Check connection health, addon protocol version, FreeCAD PID, and dispatch status."""
-        status = active_bridge.call("get_rpc_status")
+        try:
+            status = active_bridge.call("get_rpc_status")
+        except (RPCError, BridgeError, ValueError, RuntimeError, FileNotFoundError, TypeError, OSError) as exc:
+            raise ToolError(_format_tool_error(exc)) from exc
         if active_bridge.version_warning and isinstance(status, dict):
             status["version_warning"] = active_bridge.version_warning
         return status
@@ -433,7 +455,13 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
         fillet_corners: list[dict[str, Any]] | None = None,
         doc_name: str = "",
     ) -> dict[str, Any]:
-        """Add/edit/delete Sketch geometry & constraints with automatic Coincident/H/V constraining (undoable)."""
+        """Add/edit/delete Sketch geometry & constraints with automatic Coincident/H/V constraining (undoable).
+
+        Constraint dict examples:
+        - `{"type": "Diameter", "first": 0, "value": 6.0}` (alias `"geometry"` also accepted)
+        - `{"type": "Distance", "first": 0, "value": 40.0}`
+        - `{"type": "Coincident", "first": 0, "first_pos": 2, "second": 1, "second_pos": 1}`
+        """
         return _call(
             "edit_sketch",
             {
@@ -818,6 +846,372 @@ def create_server(bridge: FreeCADBridge | None = None) -> MCPServer:
                 "color": color,
                 "doc_name": doc_name,
             },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def delete_object(
+        object_name: str,
+        force: bool = False,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Delete an object from the document safely (warns if downstream features depend on it; undoable)."""
+        return _call(
+            "delete_object",
+            {"object_name": object_name, "force": force, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def rename_object(
+        object_name: str,
+        new_label: str,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Rename an object's display Label in the Model tree (undoable)."""
+        return _call(
+            "rename_object",
+            {"object_name": object_name, "new_label": new_label, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def duplicate_object(
+        object_name: str,
+        copy_dependencies: bool = False,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Duplicate an object using Edit -> Duplicate selection (undoable)."""
+        return _call(
+            "duplicate_object",
+            {
+                "object_name": object_name,
+                "copy_dependencies": copy_dependencies,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def move_object_to_body(
+        object_name: str,
+        body_name: str,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Move a standalone Sketch or feature into a PartDesign::Body (undoable)."""
+        return _call(
+            "move_object_to_body",
+            {"object_name": object_name, "body_name": body_name, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def set_body_tip(
+        body_name: str,
+        feature_name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Set a PartDesign::Body's Tip to a specific feature (empty resets to last solid feature; undoable)."""
+        return _call(
+            "set_body_tip",
+            {"body_name": body_name, "feature_name": feature_name, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def reorder_feature(
+        feature_name: str,
+        after_feature: str = "",
+        body_name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Reorder a feature inside a PartDesign::Body (e.g. move Thickness before Fillet; undoable)."""
+        return _call(
+            "reorder_feature",
+            {
+                "feature_name": feature_name,
+                "after_feature": after_feature,
+                "body_name": body_name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def set_placement(
+        object_name: str,
+        position: list[float] | None = None,
+        rotation_euler_deg: list[float] | None = None,
+        relative: bool = False,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Move or rotate an object cleanly via Placement ([x,y,z] mm, [rx,ry,rz] deg; undoable)."""
+        return _call(
+            "set_placement",
+            {
+                "object_name": object_name,
+                "position": position,
+                "rotation_euler_deg": rotation_euler_deg,
+                "relative": relative,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def create_datum_line(
+        body_name: str,
+        attachment_support: str = "Z_Axis",
+        subelements: list[str] | None = None,
+        map_mode: str = "ObjectZ",
+        offset: list[float] | None = None,
+        rotation_deg: list[float] | None = None,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Create a PartDesign::Line Datum Line inside a Body for custom Revolution/Groove axes (undoable)."""
+        return _call(
+            "create_datum_line",
+            {
+                "body_name": body_name,
+                "attachment_support": attachment_support,
+                "subelements": subelements,
+                "map_mode": map_mode,
+                "offset": offset,
+                "rotation_deg": rotation_deg,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def create_datum_point(
+        body_name: str,
+        attachment_support: str = "XY_Plane",
+        subelements: list[str] | None = None,
+        map_mode: str = "ObjectOrigin",
+        offset: list[float] | None = None,
+        rotation_deg: list[float] | None = None,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Create a PartDesign::Point Datum Point inside a Body (undoable)."""
+        return _call(
+            "create_datum_point",
+            {
+                "body_name": body_name,
+                "attachment_support": attachment_support,
+                "subelements": subelements,
+                "map_mode": map_mode,
+                "offset": offset,
+                "rotation_deg": rotation_deg,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def create_subshape_binder(
+        body_name: str,
+        source_objects: list[str],
+        subelements: list[str] | None = None,
+        bind_mode: str = "Synchronized",
+        relative: bool = True,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Create a PartDesign::SubShapeBinder linking geometry from another Body (undoable)."""
+        return _call(
+            "create_subshape_binder",
+            {
+                "body_name": body_name,
+                "source_objects": source_objects,
+                "subelements": subelements,
+                "bind_mode": bind_mode,
+                "relative": relative,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def create_std_part(
+        name: str = "Part",
+        object_names: list[str] | None = None,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Create an App::Part container grouping Bodies and objects with a shared coordinate frame (undoable)."""
+        return _call(
+            "create_std_part",
+            {"name": name, "object_names": object_names, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def refine_shape(
+        object_name: str,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Create a Part::Refine feature removing redundant collinear/coplanar seam edges (undoable)."""
+        return _call(
+            "refine_shape",
+            {"object_name": object_name, "name": name, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def part_extrude(
+        object_name: str,
+        direction: list[float] | None = None,
+        length_fwd: float = 10.0,
+        length_rev: float = 0.0,
+        solid: bool = True,
+        symmetric: bool = False,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Extrude a 2D sketch or wire using the Part workbench (`Part::Extrusion`; undoable)."""
+        return _call(
+            "part_extrude",
+            {
+                "object_name": object_name,
+                "direction": direction,
+                "length_fwd": length_fwd,
+                "length_rev": length_rev,
+                "solid": solid,
+                "symmetric": symmetric,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def part_revolve(
+        object_name: str,
+        angle: float = 360.0,
+        axis: list[float] | None = None,
+        base: list[float] | None = None,
+        solid: bool = True,
+        symmetric: bool = False,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Revolve a 2D profile around an axis using the Part workbench (`Part::Revolution`; undoable)."""
+        return _call(
+            "part_revolve",
+            {
+                "object_name": object_name,
+                "angle": angle,
+                "axis": axis,
+                "base": base,
+                "solid": solid,
+                "symmetric": symmetric,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def part_mirror(
+        object_name: str,
+        normal: list[float] | None = None,
+        base: list[float] | None = None,
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Mirror a shape across a plane using the Part workbench (`Part::Mirroring`; undoable)."""
+        return _call(
+            "part_mirror",
+            {
+                "object_name": object_name,
+                "normal": normal,
+                "base": base,
+                "name": name,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def create_compound(
+        object_names: list[str],
+        name: str = "",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Combine multiple shapes into a single `Part::Compound` group (undoable)."""
+        return _call(
+            "create_compound",
+            {"object_names": object_names, "name": name, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def map_sketch_to_face(
+        sketch_name: str,
+        support_object: str,
+        subelements: list[str] | None = None,
+        map_mode: str = "FlatFace",
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Re-attach an existing Sketch onto an Origin plane, DatumPlane, or solid face (undoable)."""
+        return _call(
+            "map_sketch_to_face",
+            {
+                "sketch_name": sketch_name,
+                "support_object": support_object,
+                "subelements": subelements,
+                "map_mode": map_mode,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def validate_sketch(
+        sketch_name: str,
+        auto_fix_coincident: bool = False,
+        tolerance: float = 1e-4,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Detect missing Coincident constraints / open vertices in a Sketch, with optional auto-heal (undoable when fixing)."""
+        return _call(
+            "validate_sketch",
+            {
+                "sketch_name": sketch_name,
+                "auto_fix_coincident": auto_fix_coincident,
+                "tolerance": tolerance,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=SAFE_EDIT)
+    def sketch_trim(
+        sketch_name: str,
+        geometry_index: int,
+        point: list[float],
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Trim an intersecting sketch edge/arc segment near 2D coordinates `[x, y]` (undoable)."""
+        return _call(
+            "sketch_trim",
+            {
+                "sketch_name": sketch_name,
+                "geometry_index": geometry_index,
+                "point": point,
+                "doc_name": doc_name,
+            },
+        )
+
+    @mcp.tool(annotations=READ_ONLY)
+    def set_draw_style(
+        draw_style: str = "As is",
+        object_names: list[str] | None = None,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Set 3D viewport Draw Style (`As is`, `Wireframe`, `Hidden line`, `Shaded`, `Flat Lines`, `Points`) to inspect interiors."""
+        return _call(
+            "set_draw_style",
+            {"draw_style": draw_style, "object_names": object_names, "doc_name": doc_name},
+        )
+
+    @mcp.tool(annotations=READ_ONLY)
+    def isolate_objects(
+        object_names: list[str] | None = None,
+        show_all: bool = False,
+        doc_name: str = "",
+    ) -> dict[str, Any]:
+        """Hide all other objects to inspect `object_names` alone, or restore visibility with `show_all=True`."""
+        return _call(
+            "isolate_objects",
+            {"object_names": object_names, "show_all": show_all, "doc_name": doc_name},
         )
 
     @mcp.tool(annotations=SAFE_EDIT)

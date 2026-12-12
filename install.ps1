@@ -259,9 +259,23 @@ if (-not (Test-Path $ServerExe)) {
 Write-Host "  [OK] Installed MCP server entry point: $ServerExe" -ForegroundColor Green
 
 # ── 3. Merge Claude Desktop config using Python (BOM-less UTF-8, PS 5.1 safe) ──
+# Patch both standard (%APPDATA%\Claude\) and Microsoft Store / MSIX
+# (%LOCALAPPDATA%\Packages\Claude_*\LocalCache\Roaming\Claude\) locations so
+# either edition of Claude Desktop on Windows picks up freecad-tutor.
 if (-not $SkipClaudeConfig) {
-    $ClaudeDir = Join-Path $env:APPDATA "Claude"
-    $ClaudeConfigPath = Join-Path $ClaudeDir "claude_desktop_config.json"
+    $ClaudeTargets = @()
+    $ClaudeTargets += (Join-Path (Join-Path $env:APPDATA "Claude") "claude_desktop_config.json")
+
+    $PackagesRoot = Join-Path $env:LOCALAPPDATA "Packages"
+    if (Test-Path $PackagesRoot) {
+        $MsixClaudeDirs = Get-ChildItem -Path $PackagesRoot -Directory -Filter "Claude_*" -ErrorAction SilentlyContinue
+        foreach ($pkg in $MsixClaudeDirs) {
+            $MsixConfig = Join-Path $pkg.FullName "LocalCache\Roaming\Claude\claude_desktop_config.json"
+            if ($ClaudeTargets -notcontains $MsixConfig) {
+                $ClaudeTargets += $MsixConfig
+            }
+        }
+    }
 
     $PatchScript = @'
 import json
@@ -307,15 +321,17 @@ with open(config_path, "w", encoding="utf-8", newline="\n") as f:
 
     # Pass via Base64 because Windows PowerShell 5.1 strips double quotes when forwarding strings to native EXEs.
     $PatchB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($PatchScript))
-    & $VenvPython -c "import base64, sys; exec(base64.b64decode(sys.argv.pop(1)).decode('utf-8'))" $PatchB64 $ClaudeConfigPath $ServerExe
-    if ($LASTEXITCODE -ne 0) {
-        throw "Failed to update $ClaudeConfigPath"
+    foreach ($ClaudeConfigPath in $ClaudeTargets) {
+        & $VenvPython -c "import base64, sys; exec(base64.b64decode(sys.argv.pop(1)).decode('utf-8'))" $PatchB64 $ClaudeConfigPath $ServerExe
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to update $ClaudeConfigPath"
+        }
+        Write-Host "  [OK] Updated Claude Desktop config (BOM-less UTF-8): $ClaudeConfigPath" -ForegroundColor Green
     }
-    Write-Host "  [OK] Updated Claude Desktop config (BOM-less UTF-8): $ClaudeConfigPath" -ForegroundColor Green
 }
 
 Write-Host ""
 Write-Host "Next steps:" -ForegroundColor Yellow
 Write-Host "  1. Launch (or restart) FreeCAD 1.0/1.1+. Check Report View for: 'FreeCAD Tutor MCP: RPC server auto-started on 127.0.0.1:9876'."
-Write-Host "  2. Launch (or restart) Claude Desktop."
+Write-Host "  2. Fully Quit Claude Desktop from the Windows system tray and reopen it."
 Write-Host "  3. Recommended: Create a Claude Desktop Project named 'FreeCAD Course' and paste CLAUDE_PROJECT_INSTRUCTIONS.md."

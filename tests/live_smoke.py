@@ -25,6 +25,7 @@ def run_headless() -> None:
         recompute,
         sketcher,
         techdraw,
+        utilities,
     )
 
     docs_before = document.list_documents()
@@ -153,6 +154,64 @@ def run_headless() -> None:
         assert closed["closed"] is True
         reopened = document.open_document(fcstd_path)
         assert reopened["opened"] is True
+
+        # Untouched STEP import should close cleanly without discard_unsaved=True
+        step_doc = document.open_document(step_path)
+        step_closed = document.close_document(doc_name=step_doc["name"])
+        assert step_closed["closed"] is True
+
+    # v0.3 checks: Diameter constraint with "geometry" alias + malformed guard, Datums, Refine, Part CSG, Sketch utilities
+    u_doc = document.create_document("V03Smoke")
+    u_body = modeling.create_partdesign_body(name="UBody", doc_name=u_doc["name"])
+    u_sk = modeling.create_sketch(body_name=u_body["name"], doc_name=u_doc["name"])
+    c_res = modeling.edit_sketch(
+        u_sk["name"],
+        geometries=[{"type": "circle", "center": [0, 0], "radius": 5.0}],
+        constraints=[{"type": "Diameter", "geometry": 0, "value": 12.0}],
+        doc_name=u_doc["name"],
+    )
+    assert c_res["degrees_of_freedom"] == 2
+    try:
+        modeling.edit_sketch(u_sk["name"], constraints=[{"type": "Diameter", "value": 6.0}], doc_name=u_doc["name"])
+        raise AssertionError("Expected ValueError on malformed Diameter constraint")
+    except ValueError:
+        pass
+
+    u_pad = modeling.pad_sketch(u_sk["name"], length=10.0, doc_name=u_doc["name"])
+    circ_edges = inspection.find_edges(u_pad["name"], curve_type="Circle", doc_name=u_doc["name"])["edges"]
+    fil = modeling.fillet_edges(u_pad["name"], [circ_edges[0]["name"]], radius=4.0, doc_name=u_doc["name"])
+    # Shrinking Pad.Length to 1.0 makes the R=4.0 Fillet invalid downstream while Pad itself stays valid
+    ds_res = partdesign.set_property(u_pad["name"], "Length", value=1.0, doc_name=u_doc["name"])
+    assert ds_res["has_downstream_errors"] is True
+    partdesign.set_property(u_pad["name"], "Length", value=10.0, doc_name=u_doc["name"])
+
+    utilities.refine_shape(u_body["name"], doc_name=u_doc["name"])
+    utilities.create_datum_line(u_body["name"], doc_name=u_doc["name"])
+    utilities.create_datum_point(u_body["name"], doc_name=u_doc["name"])
+    u_body2 = modeling.create_partdesign_body(name="UBody2", doc_name=u_doc["name"])
+    utilities.create_subshape_binder(u_body2["name"], [u_pad["name"]], doc_name=u_doc["name"])
+    utilities.create_std_part("Container", object_names=[u_body["name"], u_body2["name"]], doc_name=u_doc["name"])
+    utilities.validate_sketch(u_sk["name"], doc_name=u_doc["name"])
+    utilities.rename_object(u_pad["name"], "CylinderPad", doc_name=u_doc["name"])
+    utilities.delete_object(fil["name"], doc_name=u_doc["name"])
+    part_ext = utilities.part_extrude(u_sk["name"], length_fwd=8.0, doc_name=u_doc["name"])
+    utilities.set_placement(part_ext["name"], position=[25.0, 0.0, 0.0], doc_name=u_doc["name"])
+    part_mir = utilities.part_mirror(part_ext["name"], normal=[1.0, 0.0, 0.0], doc_name=u_doc["name"])
+    utilities.create_compound([part_ext["name"], part_mir["name"]], doc_name=u_doc["name"])
+
+    # Sketch trim smoke
+    t_sk = modeling.create_sketch(body_name=u_body["name"], doc_name=u_doc["name"])
+    modeling.edit_sketch(
+        t_sk["name"],
+        geometries=[
+            {"type": "line", "start": [0, 0], "end": [20, 0]},
+            {"type": "line", "start": [10, -5], "end": [10, 5]},
+        ],
+        auto_constrain=False,
+        doc_name=u_doc["name"],
+    )
+    trimmed = utilities.sketch_trim(t_sk["name"], 0, [15.0, 0.0], doc_name=u_doc["name"])
+    assert trimmed["trimmed_index"] == 0
 
     exp = error_kb.explain_freecad_error("Result has multiple solids")
     assert exp["code"] == "MULTIPLE_SOLIDS"

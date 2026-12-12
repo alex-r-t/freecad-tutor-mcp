@@ -38,6 +38,21 @@ _COMPACT_PROPERTY_KEYS = (
 )
 
 
+_CLEAN_TRANSIENT_DOCS: set[str] = set()
+
+
+def mark_doc_clean_transient(doc_name: str | None) -> None:
+    """Remember a newly opened/imported untouched document so closing it needs no force flag."""
+    if doc_name:
+        _CLEAN_TRANSIENT_DOCS.add(doc_name)
+
+
+def mark_doc_dirty(doc_name: str | None) -> None:
+    """Clear the untouched-transient flag once any mutation occurs on `doc_name`."""
+    if doc_name:
+        _CLEAN_TRANSIENT_DOCS.discard(doc_name)
+
+
 def list_documents() -> dict[str, Any]:
     """Return a consistent dictionary listing all open FreeCAD documents.
 
@@ -170,6 +185,7 @@ def create_document(name: str = "Tutor_Demo", activate: bool = True) -> dict[str
     """Create a new FreeCAD document (defaults to a safe 'Tutor_Demo' scratch file)."""
     doc_name = name.strip() or "Tutor_Demo"
     doc = FreeCAD.newDocument(doc_name)
+    mark_doc_clean_transient(doc.Name)
     if activate and hasattr(FreeCAD, "setActiveDocument"):
         FreeCAD.setActiveDocument(doc.Name)
     return {
@@ -198,11 +214,34 @@ def save_document(path: str = "", doc_name: str = "") -> dict[str, Any]:
     else:
         doc.save()
 
+    mark_doc_dirty(doc.Name)
     return {
         "saved": True,
         "document": doc.Name,
         "file_name": getattr(doc, "FileName", None) or target_path,
     }
+
+
+def _import_cad_file(abs_path: str, doc_name: str) -> None:
+    """Import STEP/IGES using ImportGui/Import when available, falling back to Part.insert."""
+    if getattr(FreeCAD, "GuiUp", False):
+        try:
+            import ImportGui
+
+            ImportGui.insert(abs_path, doc_name)
+            return
+        except Exception:
+            pass
+    try:
+        import Import
+
+        Import.insert(abs_path, doc_name)
+        return
+    except Exception:
+        pass
+    import Part
+
+    Part.insert(abs_path, doc_name)
 
 
 def open_document(path: str, activate: bool = True) -> dict[str, Any]:
@@ -213,13 +252,13 @@ def open_document(path: str, activate: bool = True) -> dict[str, Any]:
 
     lower = abs_path.lower()
     if lower.endswith((".step", ".stp", ".iges", ".igs")):
-        import Part
-
         doc = FreeCAD.newDocument(os.path.splitext(os.path.basename(abs_path))[0])
-        Part.insert(abs_path, doc.Name)
+        _import_cad_file(abs_path, doc.Name)
         doc.recompute()
+        mark_doc_clean_transient(doc.Name)
     else:
         doc = FreeCAD.openDocument(abs_path)
+        mark_doc_dirty(doc.Name)
 
     if activate and doc is not None and hasattr(FreeCAD, "setActiveDocument"):
         FreeCAD.setActiveDocument(doc.Name)
@@ -241,11 +280,17 @@ def close_document(
     """Close a FreeCAD document safely, refusing to discard unsaved changes unless confirmed."""
     doc = resolve_doc(doc_name)
     target_name = doc.Name
-    is_modified = (not doc.isSaved()) if hasattr(doc, "isSaved") else bool(getattr(doc, "Modified", False))
+    raw_modified = (not doc.isSaved()) if hasattr(doc, "isSaved") else bool(getattr(doc, "Modified", False))
+    undo_count = int(getattr(doc, "UndoCount", 0) or 0)
+    obj_count = len(getattr(doc, "Objects", []) or [])
+    has_file = bool(getattr(doc, "FileName", ""))
+    is_clean_transient = (target_name in _CLEAN_TRANSIENT_DOCS) and not has_file and undo_count == 0
+    is_empty_unsaved = not has_file and obj_count == 0 and undo_count == 0
+    is_modified = raw_modified and not is_clean_transient and not is_empty_unsaved
 
     if is_modified:
         if save_before_close:
-            if not getattr(doc, "FileName", ""):
+            if not has_file:
                 raise ValueError(
                     f"Cannot save '{target_name}' before closing because it has no FileName yet. "
                     "Call `save_document(path=...)` first or pass `discard_unsaved=True`."
@@ -257,6 +302,7 @@ def close_document(
                 "`save_before_close=True`, or confirm with `discard_unsaved=True`."
             )
 
+    _CLEAN_TRANSIENT_DOCS.discard(target_name)
     FreeCAD.closeDocument(target_name)
     new_active = FreeCAD.ActiveDocument.Name if FreeCAD.ActiveDocument else None
     return {
@@ -321,7 +367,21 @@ def export_document(
     objs = _select_export_objects(doc, object_names)
     exported_names = [o.Name for o in objs]
 
-    if fmt in ("step", "stp", "iges", "igs", "brep"):
+    if fmt in ("step", "stp", "iges", "igs"):
+        exported = False
+        if fmt in ("step", "stp"):
+            try:
+                import Import
+
+                Import.export(objs, abs_path)
+                exported = True
+            except Exception:
+                pass
+        if not exported:
+            import Part
+
+            Part.export(objs, abs_path)
+    elif fmt == "brep":
         import Part
 
         Part.export(objs, abs_path)
